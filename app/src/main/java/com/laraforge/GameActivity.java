@@ -44,8 +44,9 @@ public final class GameActivity extends Activity {
         setContentView(root);
     }
     private boolean hasTR1Data(File dir) {
-        return new File(dir,"DATA/GYM.PHD").exists()||new File(dir,"GYM.PHD").exists()
-            ||new File(dir,"PSXDATA/GYM.PSX").exists()||new File(dir,"DATA/GYM.SAT").exists();
+        return new File(dir,"DATA/GYM.PHD").exists()||new File(dir,"DATA/LEVEL1.PHD").exists()
+            ||new File(dir,"DATA/HOME.PHD").exists()||new File(dir,"GYM.PHD").exists()
+            ||new File(dir,"LEVEL1.PHD").exists()||new File(dir,"PSXDATA/GYM.PSX").exists()||new File(dir,"DATA/GYM.SAT").exists();
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if(renderer!=null&&(e.getAction()==KeyEvent.ACTION_DOWN||e.getAction()==KeyEvent.ACTION_UP)) {
