@@ -674,31 +674,39 @@ public class MainActivity extends Activity {
             return;
         }
         if(dirty && selectedFile!=null && !saveCurrent()) return;
-        try(InputStream in=new FileInputStream(f); ByteArrayOutputStream buffer=new ByteArrayOutputStream()) {
-            byte[] chunk=new byte[16384];
-            int count;
-            long total=0;
-            while((count=in.read(chunk))!=-1) {
-                total+=count;
-                if(total>MAX_EDITOR_BYTES) throw new IOException("File is larger than the 8 MB editor limit.");
-                buffer.write(chunk,0,count);
+        final long request=++openRequestGeneration;
+        log("Opening "+relative(f)+"…");
+        FILE_IO.execute(()->{
+            try(InputStream in=new FileInputStream(f); ByteArrayOutputStream buffer=new ByteArrayOutputStream()) {
+                byte[] chunk=new byte[16384];
+                int count;
+                long total=0;
+                while((count=in.read(chunk))!=-1) {
+                    total+=count;
+                    if(total>MAX_EDITOR_BYTES)throw new IOException("File is larger than the 8 MB editor limit.");
+                    buffer.write(chunk,0,count);
+                }
+                String content=new String(buffer.toByteArray(),StandardCharsets.UTF_8);
+                runOnUiThread(()->{
+                    if(request!=openRequestGeneration||isFinishing())return;
+                    loadingFile=true;
+                    editor.setText(content);
+                    loadingFile=false;
+                    selectedFile=f;
+                    currentDirectory=f.getParentFile();
+                    if(!openFiles.contains(f))openFiles.add(f);
+                    dirty=false;
+                    updateTitle();
+                    refreshFiles();
+                    refreshTabs();
+                    log("Opened "+relative(f));
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    if(request==openRequestGeneration)toast("Open failed: "+e.getMessage());
+                });
             }
-            String content=new String(buffer.toByteArray(),StandardCharsets.UTF_8);
-            loadingFile=true;
-            editor.setText(content);
-            loadingFile=false;
-            selectedFile=f;
-            currentDirectory=f.getParentFile();
-            if(!openFiles.contains(f)) openFiles.add(f);
-            dirty=false;
-            updateTitle();
-            refreshFiles();
-            refreshTabs();
-            log("Opened "+relative(f));
-        } catch(Exception e) {
-            loadingFile=false;
-            toast("Open failed: "+e.getMessage());
-        }
+        });
     }
     private void updateTitle() {
         if(selectedFile==null){fileTitle.setText("No file open");return;}
@@ -719,6 +727,7 @@ public class MainActivity extends Activity {
     }
     private void closeTab(File f) {
         if(f.equals(selectedFile)&&dirty&&!saveCurrent()) return;
+        if(f.equals(selectedFile))openRequestGeneration++;
         openFiles.remove(f);
         if(f.equals(selectedFile)) {
             selectedFile=null;
@@ -739,7 +748,8 @@ public class MainActivity extends Activity {
             toast("Open a source file first.");
             return false;
         }
-        if(!write(selectedFile,editor.getText().toString())) return false;
+        if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+        if(!write(selectedFile,editor.getText().toString()))return false;
         dirty=false;
         markSourceChanged(selectedFile);
         log("Saved "+relative(selectedFile)+" • source change recorded for next native build.");
@@ -996,10 +1006,24 @@ public class MainActivity extends Activity {
         }
     }
     private void copyStream(InputStream in,File target,long limit) throws IOException {
-        File parent=target.getParentFile();if(parent!=null)parent.mkdirs();
-        try(FileOutputStream out=new FileOutputStream(target)) {
-            byte[] buf=new byte[16384];int n;long total=0;
-            while((n=in.read(buf))>0){total+=n;if(total>limit)throw new IOException("File is larger than the safe import limit");out.write(buf,0,n);}
+        File parent=target.getParentFile();
+        if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create import directory.");
+        File temporary=new File(parent,target.getName()+".importing-"+android.os.Process.myPid()+"-"+System.nanoTime());
+        try {
+            try(FileOutputStream out=new FileOutputStream(temporary)) {
+                byte[] buf=new byte[32768];int n;long total=0;
+                while((n=in.read(buf))!=-1) {
+                    total+=n;
+                    if(total>limit)throw new IOException("File is larger than the safe import limit");
+                    out.write(buf,0,n);
+                }
+                out.getFD().sync();
+            }
+            android.system.Os.rename(temporary.getAbsolutePath(),target.getAbsolutePath());
+        } catch(android.system.ErrnoException e) {
+            throw new IOException("Cannot atomically install imported file "+target.getName(),e);
+        } finally {
+            if(temporary.exists())temporary.delete();
         }
     }
     private String displayName(Uri uri) {
@@ -1076,6 +1100,7 @@ public class MainActivity extends Activity {
     private void markSourceChanged(File file) {
         String path=sourcePathForBuild(file);
         if(path==null||!isSourceFile(file.getName()))return;
+        clearAssetDeletion(file);
         java.util.Set<String> changes=getSourceChanges();
         changes.remove("!"+path);
         changes.add(path);
@@ -1085,6 +1110,7 @@ public class MainActivity extends Activity {
     private void markSourceDeleted(File file) {
         String path=sourcePathForBuild(file);
         if(path==null||!isSourceFile(file.getName()))return;
+        recordAssetDeletion(file);
         java.util.Set<String> changes=getSourceChanges();
         changes.remove(path);
         changes.add("!"+path);
@@ -1316,7 +1342,34 @@ public class MainActivity extends Activity {
     private interface NameAction{void accept(String s);}
     private void ask(String title,String value,NameAction action){EditText input=new EditText(this);input.setSingleLine(true);input.setText(value);new AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("OK",(d,w)->action.accept(input.getText().toString().trim())).show();}
     private boolean safe(String s){if(s.isEmpty()||s.contains("/")||s.contains("\\")||s.equals(".")||s.equals("..")){toast("Use a simple file name.");return false;}return true;}
-    private boolean write(File f,String value){try{File p=f.getParentFile();if(p!=null&&!p.exists())p.mkdirs();try(FileOutputStream out=new FileOutputStream(f)){out.write(value.getBytes(StandardCharsets.UTF_8));}return true;}catch(Exception e){toast("Write failed: "+e.getMessage());return false;}}
+    private boolean write(File f,String value) {
+        try {
+            atomicWrite(f,value.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch(Exception e) {
+            toast("Write failed: "+e.getMessage());
+            return false;
+        }
+    }
+
+    private static void atomicWrite(File target,byte[] bytes) throws IOException {
+        File parent=target.getParentFile();
+        if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create "+parent);
+        File temporary=new File(parent,target.getName()+".tmp-"+android.os.Process.myPid()+"-"+System.nanoTime());
+        try {
+            try(FileOutputStream out=new FileOutputStream(temporary)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+            // Same-directory rename is atomic on Android/Linux and replaces an
+            // existing file without exposing a partially-written source file.
+            android.system.Os.rename(temporary.getAbsolutePath(),target.getAbsolutePath());
+        } catch(android.system.ErrnoException e) {
+            throw new IOException("Atomic save failed for "+target.getName(),e);
+        } finally {
+            if(temporary.exists())temporary.delete();
+        }
+    }
     private String relative(File f){return sourceRoot.toURI().relativize(f.toURI()).getPath();}
     private void log(String s){if(console!=null)console.setText(s);}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
