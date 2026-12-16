@@ -368,16 +368,77 @@ public class MainActivity extends Activity {
     }
 
     private void extractBundledSource() {
-        if(!sourceRoot.exists()&&!sourceRoot.mkdirs()) {
-            log("Cannot create source workspace.");
-            return;
+        sourceReady=false;
+        FILE_IO.execute(()->{
+            try {
+                if(!sourceRoot.exists()&&!sourceRoot.mkdirs())
+                    throw new IOException("Cannot create source workspace.");
+                loadDeletedAssetPaths();
+                copyAssetTree("openlara_source",sourceRoot);
+                int[] counts=countSourceFiles(sourceRoot);
+                runOnUiThread(()->{
+                    sourceReady=true;
+                    log("OpenLara source ready • "+counts[0]+" code files • "+formatBytes(counts[1])+". Tap FILES to browse.");
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    sourceReady=false;
+                    log("Source installation failed: "+e.getMessage());
+                    toast("Source workspace could not be prepared.");
+                });
+            }
+        });
+    }
+
+    private void loadDeletedAssetPaths() throws IOException {
+        deletedAssetPaths.clear();
+        File manifest=new File(sourceRoot,TOMBSTONE_FILE);
+        if(!manifest.isFile())return;
+        try(BufferedReader reader=new BufferedReader(new InputStreamReader(
+            new FileInputStream(manifest),StandardCharsets.UTF_8))) {
+            String line;
+            while((line=reader.readLine())!=null) {
+                String path=line.trim().replace('\\','/');
+                if(!path.isEmpty()&&!path.startsWith("/")&&!path.contains("../"))
+                    deletedAssetPaths.add(path);
+            }
         }
+    }
+
+    private boolean isAssetSuppressed(String relativePath) {
+        if(relativePath==null||relativePath.isEmpty())return false;
+        String path=relativePath.replace('\\','/');
+        synchronized(deletedAssetPaths) {
+            for(String deleted:deletedAssetPaths) {
+                if(path.equals(deleted)||path.startsWith(deleted+"/"))return true;
+            }
+        }
+        return false;
+    }
+
+    private void recordAssetDeletion(File file) {
+        String path=sourcePathForBuild(file);
+        if(path==null)return;
+        deletedAssetPaths.add(path);
+        persistDeletedAssetPaths();
+    }
+
+    private void clearAssetDeletion(File file) {
+        String path=sourcePathForBuild(file);
+        if(path==null)return;
+        deletedAssetPaths.remove(path);
+        persistDeletedAssetPaths();
+    }
+
+    private void persistDeletedAssetPaths() {
+        ArrayList<String> paths=new ArrayList<>(deletedAssetPaths);
+        Collections.sort(paths);
+        StringBuilder data=new StringBuilder();
+        for(String path:paths)data.append(path).append('\\n');
         try {
-            copyAssetTree("openlara_source",sourceRoot);
-            int[] counts=countSourceFiles(sourceRoot);
-            log("OpenLara source installed • "+counts[0]+" code files • "+formatBytes(counts[1])+". Tap FILES to browse.");
-        } catch(Exception e) {
-            log("Source installation failed: "+e.getMessage());
+            atomicWrite(new File(sourceRoot,TOMBSTONE_FILE),data.toString().getBytes(StandardCharsets.UTF_8));
+        } catch(IOException e) {
+            log("Could not persist deleted-file manifest: "+e.getMessage());
         }
     }
 
@@ -406,11 +467,15 @@ public class MainActivity extends Activity {
     }
 
     private void copyAssetTree(String assetPath,File target) throws IOException {
+        String relativePath=relative(target);
+        // A deleted/renamed workspace path is a permanent tombstone. Never
+        // recreate it from packaged assets when the activity is recreated.
+        if(isAssetSuppressed(relativePath))return;
+
         String[] children=getAssets().list(assetPath);
         if(children!=null&&children.length>0) {
-            if(target.exists()&&!target.isDirectory()) {
-                if(!target.delete())throw new IOException("Cannot replace folder: "+target.getName());
-            }
+            // Do not replace a user-created file with a packaged directory.
+            if(target.exists()&&!target.isDirectory())return;
             if(!target.exists()&&!target.mkdirs())throw new IOException("Cannot create folder: "+target.getName());
             for(String child:children)copyAssetTree(assetPath+"/"+child,new File(target,child));
             return;
@@ -420,30 +485,31 @@ public class MainActivity extends Activity {
         try {
             assetStream=getAssets().open(assetPath);
         } catch(FileNotFoundException notAFile) {
-            // An empty asset directory has no stream and no children.
+            if(target.exists()&&!target.isDirectory())return;
             if(!target.exists()&&!target.mkdirs())throw new IOException("Cannot create folder: "+target.getName());
             return;
         }
 
         try(InputStream in=assetStream) {
+            if(target.exists()&&target.isFile()) {
+                // Presence wins even for an empty user file: empty is valid source content.
+                return;
+            }
             if(target.exists()&&target.isDirectory())preserveLegacyDirectory(target);
-            if(target.exists()&&target.isFile()&&target.length()>0)return;
             File parent=target.getParentFile();
             if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create parent directory.");
-            File temporary=new File(target.getParentFile(),target.getName()+".installing");
+            File temporary=new File(parent,target.getName()+".installing");
             try(FileOutputStream out=new FileOutputStream(temporary)) {
                 byte[] buffer=new byte[16384];
                 int count;
                 while((count=in.read(buffer))!=-1)out.write(buffer,0,count);
                 out.getFD().sync();
             }
-            if(target.exists()&&!target.delete()) {
+            try {
+                android.system.Os.rename(temporary.getAbsolutePath(),target.getAbsolutePath());
+            } catch(android.system.ErrnoException e) {
                 temporary.delete();
-                throw new IOException("Cannot replace source file: "+target.getName());
-            }
-            if(!temporary.renameTo(target)) {
-                temporary.delete();
-                throw new IOException("Cannot install source file: "+target.getName());
+                throw new IOException("Cannot atomically install source file: "+target.getName(),e);
             }
         }
     }
@@ -453,10 +519,10 @@ public class MainActivity extends Activity {
         File backup=new File(sourceRoot,".legacy-source-backup/"+relativePath);
         File parent=backup.getParentFile();
         if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create source migration backup.");
-        if(backup.exists())deleteRecursively(backup);
-        if(!legacyDirectory.renameTo(backup)) {
-            throw new IOException("Cannot migrate old folder named "+legacyDirectory.getName());
-        }
+        // Never delete an earlier recovery copy; choose a unique destination.
+        if(backup.exists())backup=new File(backup.getAbsolutePath()+".legacy-"+System.currentTimeMillis());
+        if(!legacyDirectory.renameTo(backup))
+            throw new IOException("Cannot preserve legacy folder "+legacyDirectory.getName());
     }
 
     private void deleteRecursively(File file) {
@@ -472,6 +538,7 @@ public class MainActivity extends Activity {
     private void refreshFiles() { /* The explorer list is rebuilt when opened. */ }
 
     private void openSourceExplorer() {
+        if(!sourceReady){toast("Source workspace is still being prepared.");return;}
         if(dirty&&!saveCurrent())return;
         final File[] current={currentDirectory!=null&&currentDirectory.isDirectory()?currentDirectory:sourceRoot};
         final ArrayList<File> entries=new ArrayList<>();
