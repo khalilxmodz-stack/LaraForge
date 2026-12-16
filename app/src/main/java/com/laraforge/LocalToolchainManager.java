@@ -19,6 +19,7 @@ final class LocalToolchainManager {
     static File prefix(Context c) { return new File(root(c), "usr"); }
     static String abi() { return Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a"; }
     static String triple() { return Process.is64Bit() ? "aarch64-linux-android" : "armv7a-linux-androideabi"; }
+    static String sysrootTriple() { return Process.is64Bit() ? "aarch64-linux-android" : "arm-linux-androideabi"; }
 
     static boolean isReady(Context c) {
         File r=root(c);
@@ -26,7 +27,7 @@ final class LocalToolchainManager {
             && new File(r,"usr/bin/clang++").isFile()
             && new File(r,"usr/bin/ld.lld").isFile()
             && new File(r,"usr/include").isDirectory()
-            && find(new File(r,"usr/lib"),"libc++_shared.so")!=null;
+            && runtime(c)!=null;
     }
 
     static String status(Context c) {
@@ -35,7 +36,10 @@ final class LocalToolchainManager {
             : "Not installed. Import an Android-native Clang + NDK sysroot ZIP.";
     }
 
-    static File runtime(Context c) { return find(new File(root(c),"usr/lib"),"libc++_shared.so"); }
+    static File runtime(Context c) {
+        File found=find(new File(root(c),"usr/lib"),"libc++_shared.so");
+        return found!=null?found:find(new File(root(c),"usr/"+sysrootTriple()+"/lib"),"libc++_shared.so");
+    }
 
     static void importZip(Context context, Uri uri, Listener listener) {
         Context app=context.getApplicationContext();
@@ -125,6 +129,7 @@ final class LocalToolchainManager {
         if(resource==null) throw new IOException("Cannot locate Clang resource headers.");
         String cfg="--target="+triple()+API+"\n--sysroot="+r.getAbsolutePath()
             +"\n-L"+new File(r,"usr/lib").getAbsolutePath()
+            +"\n-L"+new File(r,"usr/"+sysrootTriple()+"/lib").getAbsolutePath()
             +"\n-resource-dir="+resource.getAbsolutePath()
             +"\n-stdlib=libc++\n-fuse-ld=lld\n-Wno-unused-command-line-argument\n";
         write(new File(bin,"clang.cfg"),cfg);
@@ -174,11 +179,13 @@ final class LocalToolchainManager {
     private static void verifyLayout(File r) throws IOException {
         for(String p:new String[]{"usr/bin/clang","usr/bin/clang++","usr/bin/ld.lld","usr/include"})
             if(!new File(r,p).exists()) throw new IOException("Toolchain ZIP is missing "+p);
-        if(find(new File(r,"usr/lib"),"libc++_shared.so")==null)
-            throw new IOException("Toolchain ZIP is missing libc++_shared.so.");
+        File runtime=find(new File(r,"usr/lib"),"libc++_shared.so");
+        if(runtime==null) runtime=find(new File(r,"usr/"+sysrootTriple()+"/lib"),"libc++_shared.so");
+        if(runtime==null) throw new IOException("Toolchain ZIP is missing libc++_shared.so.");
+        File nativeLibraries=new File(r,"usr/"+sysrootTriple()+"/lib");
         for(String lib:new String[]{"libGLESv3.so","libOpenSLES.so","liblog.so","libandroid.so"}) {
-            if(find(new File(r,"usr/lib"),lib)==null)
-                throw new IOException("Toolchain ZIP is missing Android system library "+lib+".");
+            if(find(nativeLibraries,lib)==null)
+                throw new IOException("Toolchain ZIP is missing Android ABI linker stub "+lib+" in "+sysrootTriple()+"/lib.");
         }
         File clang=new File(r,"usr/lib/clang");
         if(!clang.isDirectory()||clang.listFiles()==null||clang.listFiles().length==0)
