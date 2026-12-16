@@ -65,6 +65,13 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Recover from a native custom-engine crash before any new build can
+        // reset the marker. A session marker survives process death.
+        if(preferences().getBoolean(PREF_CUSTOM_SESSION_OPEN,false)) {
+            preferences().edit().putBoolean(PREF_FORCE_ORIGINAL_ENGINE,true)
+                .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+            Toast.makeText(this,"Previous custom engine session ended unexpectedly. Original engine selected.",Toast.LENGTH_LONG).show();
+        }
         sourceRoot=new File(getFilesDir(),"OpenLaraSource");
         currentDirectory=sourceRoot;
         buildUi();
@@ -1390,7 +1397,9 @@ public class MainActivity extends Activity {
                 +"\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\n";
             zip.write(manifest.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
-            zip.putNextEntry(new ZipEntry("LaraForge-Deleted-Files.txt"));
+            // Android CI consumes this exact filename as the deletion overlay
+            // before building its packaged OpenLara source assets.
+            zip.putNextEntry(new ZipEntry(TOMBSTONE_FILE));
             ArrayList<String> deleted=new ArrayList<>(deletedAssetPaths);
             Collections.sort(deleted);
             for(String path:deleted)zip.write((path+"\n").getBytes(StandardCharsets.UTF_8));
