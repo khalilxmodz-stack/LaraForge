@@ -7,7 +7,27 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public final class Wrapper implements GLSurfaceView.Renderer {
-    static { System.loadLibrary("game"); }
+    private static boolean nativeLibraryLoaded=false;
+    private static String nativeLibraryPath="";
+
+    /** Load the latest downloaded NDK library before creating the renderer. */
+    public static synchronized void loadNativeLibrary(String overridePath) {
+        if(nativeLibraryLoaded)return;
+        if(overridePath!=null&&!overridePath.isEmpty()) {
+            java.io.File file=new java.io.File(overridePath);
+            if(file.isFile()&&file.length()>1024) {
+                System.load(file.getAbsolutePath());
+                nativeLibraryPath=file.getAbsolutePath();
+                nativeLibraryLoaded=true;
+                return;
+            }
+        }
+        System.loadLibrary("game");
+        nativeLibraryPath="packaged";
+        nativeLibraryLoaded=true;
+    }
+
+    public static String getLoadedNativeLibraryPath(){return nativeLibraryPath;}
 
     private final String contentDir,cacheDir;
     private volatile boolean initialized=false,paused=false;
