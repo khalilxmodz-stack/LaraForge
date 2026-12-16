@@ -16,7 +16,7 @@ LaraForge is an Android C/C++ learning workspace designed to grow into an on-dev
 
 ### Current build scope — read this carefully
 
-The current Clang integration compiles root-level `.cpp` files into a Termux executable at `build/LaraForgeApp`. It is an initial on-device C++ compile/run pipeline. It does **not yet build the OpenLara Android game**, produce an Android `.so`, or launch the 3D game inside LaraForge. OpenLara source import, its CMake/SDL/NDK configuration, native Android runtime integration, nested source discovery, and in-app compiler diagnostics are future milestones.
+The current Clang integration compiles root-level `.cpp` files into an executable in Termux's private `$HOME/.laraforge/build/LaraForgeApp` directory (not shared storage, which may be mounted `noexec`). It is an initial on-device C++ compile/run pipeline. It does **not yet build the OpenLara Android game**, produce an Android `.so`, or launch the 3D game inside LaraForge. OpenLara source import, its CMake/SDL/NDK configuration, native Android runtime integration, nested source discovery, and in-app compiler diagnostics are future milestones.
 
 ## On-device toolchain setup
 
@@ -33,10 +33,10 @@ The current Clang integration compiles root-level `.cpp` files into a Termux exe
 The **BUILD** button compiles all `.cpp` files in the workspace root using:
 
 ```sh
-clang++ -std=c++17 -O2 -Wall -Wextra *.cpp -o build/LaraForgeApp
+mkdir -p "$HOME/.laraforge/build"\nclang++ -std=c++17 -O2 -Wall -Wextra *.cpp -o "$HOME/.laraforge/build/LaraForgeApp"
 ```
 
-The **RUN** button executes `build/LaraForgeApp` in a Termux session. Build and runtime output currently appears in Termux, not yet in LaraForge's output panel.
+The **RUN** button executes `$HOME/.laraforge/build/LaraForgeApp` in a Termux session. Build and runtime output currently appears in Termux, not yet in LaraForge's output panel.
 
 Termux's external command API requires both the LaraForge permission and Termux's `allow-external-apps` setting. See the [official RUN_COMMAND documentation](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent).
 
