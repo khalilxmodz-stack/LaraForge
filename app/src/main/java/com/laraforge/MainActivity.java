@@ -682,8 +682,12 @@ public class MainActivity extends Activity {
         return n.endsWith(".c")||n.endsWith(".cpp")||n.endsWith(".cc")||n.endsWith(".cxx")
             ||n.endsWith(".h")||n.endsWith(".hh")||n.endsWith(".hpp")||n.endsWith(".hxx")
             ||n.endsWith(".ipp")||n.endsWith(".inc")||n.endsWith(".inl")
-            ||n.endsWith(".m")||n.endsWith(".mm")||n.endsWith(".glsl")
-            ||n.endsWith(".vert")||n.endsWith(".frag")||n.endsWith(".shader");
+            ||n.endsWith(".m")||n.endsWith(".mm")||n.endsWith(".java")
+            ||n.endsWith(".glsl")||n.endsWith(".vert")||n.endsWith(".frag")||n.endsWith(".shader")
+            ||n.endsWith(".hlsl")||n.endsWith(".pica")||n.endsWith(".s")||n.endsWith(".asm")
+            ||n.endsWith(".lua")||n.endsWith(".sh")||n.endsWith(".bat")||n.endsWith(".dsp")
+            ||n.endsWith(".txt")||n.endsWith(".gradle")||n.endsWith(".xml")
+            ||n.endsWith(".json")||n.endsWith(".properties")||n.endsWith(".pro");
     }
     private String safeImportedName(String name) {
         String n=name==null?"imported.cpp":name.replaceAll("[^A-Za-z0-9._-]","_");
