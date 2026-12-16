@@ -59,7 +59,7 @@ final class GitHubNativeBuilder {
             for(String item:changes) {
                 if(item.startsWith("!"))continue;
                 String rel=safe(item);
-                if(rel==null)continue;
+                if(rel==null||!isNativeSource(rel))continue;
                 File source=new File(root,rel);
                 if(!source.isFile())continue;
                 total+=source.length();
@@ -80,10 +80,17 @@ final class GitHubNativeBuilder {
         try(FileOutputStream stream=new FileOutputStream(out)) {
             for(String item:changes)if(item.startsWith("!")) {
                 String rel=safe(item.substring(1));
-                if(rel!=null){stream.write(rel.getBytes(StandardCharsets.UTF_8));stream.write('\n');}
+                if(rel!=null&&isNativeSource(rel)){stream.write(rel.getBytes(StandardCharsets.UTF_8));stream.write('\n');}
             }
         }
         return out;
+    }
+
+    private static boolean isNativeSource(String path) {
+        String name=path.toLowerCase(Locale.US);
+        return name.endsWith(".c")||name.endsWith(".cpp")||name.endsWith(".cc")||name.endsWith(".cxx")
+            ||name.endsWith(".h")||name.endsWith(".hh")||name.endsWith(".hpp")||name.endsWith(".hxx")
+            ||name.endsWith(".inl")||name.endsWith(".ipp")||name.endsWith(".inc")||name.endsWith(".i");
     }
 
     private static String safe(String value) {
