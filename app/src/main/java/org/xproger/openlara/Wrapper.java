@@ -16,6 +16,8 @@ public final class Wrapper implements GLSurfaceView.Renderer {
         if(overridePath!=null&&!overridePath.isEmpty()) {
             java.io.File file=new java.io.File(overridePath);
             if(file.isFile()&&file.length()>1024) {
+                java.io.File runtime = new java.io.File(file.getParentFile(), "libc++_shared.so");
+                if (runtime.isFile()) System.load(runtime.getAbsolutePath());
                 System.load(file.getAbsolutePath());
                 nativeLibraryPath=file.getAbsolutePath();
                 nativeLibraryLoaded=true;
