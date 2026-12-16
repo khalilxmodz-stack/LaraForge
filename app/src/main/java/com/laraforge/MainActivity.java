@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -18,9 +19,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final int DATA_REQUEST = 41;
+    private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43;
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File sourceRoot, selectedFile;
     private LinearLayout fileList, tabStrip;
@@ -49,6 +53,7 @@ public class MainActivity extends Activity {
 
         LinearLayout tools=new LinearLayout(this); tools.setGravity(Gravity.CENTER_VERTICAL); tools.setPadding(4,2,4,2);
         addTool(tools,"＋",v->createFile());
+        addTool(tools,"OPEN",v->pickSourceFile());
         addTool(tools,"Save",v->saveCurrent());
         addTool(tools,"Rename",v->renameCurrent());
         addTool(tools,"Del",v->deleteCurrent());
@@ -210,46 +215,134 @@ public class MainActivity extends Activity {
                 else {selectedFile=old;toast("Delete failed.");}
             }).show();
     }
+    private void pickSourceFile() {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent,SOURCE_REQUEST);
+    }
     private void pickGameData() {
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent,DATA_REQUEST);
+        new AlertDialog.Builder(this).setTitle("Import Tomb Raider levels")
+            .setMessage("Choose an extracted folder (DATA or Tomb-Raider-1), or select the repository ZIP. LaraForge imports PC .PHD levels and creates OpenLara level filenames.")
+            .setPositiveButton("Choose folder",(d,w)->{
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(i,DATA_REQUEST);
+            }).setNeutralButton("Choose ZIP",(d,w)->{
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/zip");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(i,ZIP_REQUEST);
+            }).setNegativeButton("Cancel",null).show();
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode!=DATA_REQUEST||resultCode!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri tree=data.getData();
-        try {getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
-        File destination=gameDataDir(); destination.mkdirs();
+        if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
         try {
-            String rootId=DocumentsContract.getTreeDocumentId(tree);
-            copyDocumentTree(tree,rootId,destination);
-            boolean found=new File(destination,"DATA/GYM.PHD").exists()||new File(destination,"GYM.PHD").exists()
-                ||new File(destination,"PSXDATA/GYM.PSX").exists()||new File(destination,"DATA/GYM.SAT").exists();
-            log(found?"Tomb Raider data imported. Tap RUN.":"Folder copied, but TR1 level files were not detected. Select the folder containing DATA.");
-            toast(found?"Game data imported.":"No TR1 GYM level found.");
-        } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed.");}
+            if(requestCode==SOURCE_REQUEST) {
+                String name=displayName(uri);
+                if(!isSourceFile(name)){toast("Choose a C/C++ or shader source file.");return;}
+                File imported=new File(sourceRoot,"Imported");imported.mkdirs();
+                File target=new File(imported,safeImportedName(name));
+                try(InputStream in=getContentResolver().openInputStream(uri)) {
+                    if(in==null)throw new IOException("Provider returned no stream");
+                    copyStream(in,target,1024L*1024L);
+                }
+                openFile(target);log("Opened imported source: "+relative(target));
+                return;
+            }
+            File destination=gameDataDir();File dataDir=new File(destination,"DATA");dataDir.mkdirs();
+            int count=0;
+            if(requestCode==DATA_REQUEST) {
+                try {getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+                String rootId=DocumentsContract.getTreeDocumentId(uri);
+                count=copyPHDTree(uri,rootId,dataDir);
+            } else if(requestCode==ZIP_REQUEST) {
+                try(InputStream in=getContentResolver().openInputStream(uri)) {
+                    if(in==null)throw new IOException("Cannot read selected ZIP");
+                    count=importPHDZip(in,dataDir);
+                }
+            } else return;
+            boolean found=hasTR1Level(destination);
+            log("Imported "+count+" Tomb Raider PC level file(s). "+(found?"Ready to RUN.":"No usable .PHD level was found."));
+            toast(found?"TR1 levels imported.":"No .PHD levels found in selection.");
+        } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed: "+e.getMessage());}
     }
-    private void copyDocumentTree(Uri tree,String parentId,File destination) throws Exception {
+    private int copyPHDTree(Uri tree,String parentId,File dataDir) throws Exception {
+        int count=0;
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parentId);
         String[] cols={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE};
         try(Cursor cursor=getContentResolver().query(children,cols,null,null,null)) {
-            if(cursor==null)return;
+            if(cursor==null)return 0;
             while(cursor.moveToNext()) {
                 String id=cursor.getString(0),name=cursor.getString(1),mime=cursor.getString(2);
                 if(name==null||name.equals(".")||name.equals(".."))continue;
-                File out=new File(destination,name);
-                if(!out.getCanonicalPath().startsWith(destination.getCanonicalPath()+File.separator))continue;
-                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    out.mkdirs();copyDocumentTree(tree,id,out);
-                } else {
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) count+=copyPHDTree(tree,id,dataDir);
+                else if(name.toLowerCase(Locale.US).endsWith(".phd")) {
                     Uri fileUri=DocumentsContract.buildDocumentUriUsingTree(tree,id);
-                    try(InputStream in=getContentResolver().openInputStream(fileUri);FileOutputStream stream=new FileOutputStream(out)) {
-                        if(in==null)continue;byte[] buf=new byte[16384];int n;while((n=in.read(buf))>0)stream.write(buf,0,n);
+                    try(InputStream in=getContentResolver().openInputStream(fileUri)) {
+                        if(in!=null){importPHDStream(name,in,dataDir);count++;}
                     }
                 }
             }
         }
+        return count;
+    }
+    private int importPHDZip(InputStream source,File dataDir) throws Exception {
+        int count=0;
+        try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(source))) {
+            ZipEntry entry;
+            while((entry=zip.getNextEntry())!=null) {
+                String path=entry.getName().replace('\\','/');
+                String upper=path.toUpperCase(Locale.US);
+                if(!entry.isDirectory()&&upper.endsWith(".PHD")&&!upper.contains("PSX")) {
+                    String name=path.substring(path.lastIndexOf('/')+1);
+                    importPHDStream(name,zip,dataDir);count++;
+                }
+                zip.closeEntry();
+            }
+        }
+        return count;
+    }
+    private void importPHDStream(String name,InputStream in,File dataDir) throws IOException {
+        String safe=safeImportedName(name);
+        File original=new File(dataDir,safe);
+        copyStream(in,original,16L*1024L*1024L);
+        String upper=safe.toUpperCase(Locale.US);
+        String alias=null;
+        if(upper.matches("^\\d{2}-.+\\.PHD$")) {
+            int number=Integer.parseInt(upper.substring(0,2));
+            alias=number==0?"HOME.PHD":"LEVEL"+number+".PHD";
+        }
+        if(alias!=null&&!alias.equalsIgnoreCase(safe)) {
+            try(InputStream copy=new FileInputStream(original)){copyStream(copy,new File(dataDir,alias),16L*1024L*1024L);}
+        }
+    }
+    private void copyStream(InputStream in,File target,long limit) throws IOException {
+        File parent=target.getParentFile();if(parent!=null)parent.mkdirs();
+        try(FileOutputStream out=new FileOutputStream(target)) {
+            byte[] buf=new byte[16384];int n;long total=0;
+            while((n=in.read(buf))>0){total+=n;if(total>limit)throw new IOException("File is larger than the safe import limit");out.write(buf,0,n);}
+        }
+    }
+    private String displayName(Uri uri) {
+        try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst())return c.getString(0);
+        }catch(Exception ignored){}
+        String p=uri.getLastPathSegment();return p==null?"imported.cpp":p;
+    }
+    private boolean isSourceFile(String name) {
+        String n=name.toLowerCase(Locale.US);
+        return n.endsWith(".cpp")||n.endsWith(".c")||n.endsWith(".h")||n.endsWith(".hpp")||n.endsWith(".cc")||n.endsWith(".inl")||n.endsWith(".glsl")||n.endsWith(".vert")||n.endsWith(".frag");
+    }
+    private String safeImportedName(String name) {
+        String n=name==null?"imported.cpp":name.replaceAll("[^A-Za-z0-9._-]","_");
+        return n.isEmpty()?"imported.cpp":n;
+    }
+    private boolean hasTR1Level(File root) {
+        File d=new File(root,"DATA");
+        return new File(d,"GYM.PHD").exists()||new File(d,"LEVEL1.PHD").exists()||new File(d,"HOME.PHD").exists()
+            ||new File(root,"GYM.PHD").exists()||new File(root,"LEVEL1.PHD").exists();
     }
     private File gameDataDir() {
         File f=getExternalFilesDir("OpenLara");if(f==null)f=new File(getFilesDir(),"OpenLara");
@@ -264,11 +357,10 @@ public class MainActivity extends Activity {
     private void runGame() {
         if(dirty)saveCurrent();
         File data=gameDataDir();
-        boolean found=new File(data,"DATA/GYM.PHD").exists()||new File(data,"GYM.PHD").exists()
-            ||new File(data,"PSXDATA/GYM.PSX").exists()||new File(data,"DATA/GYM.SAT").exists();
+        boolean found=hasTR1Level(data)||new File(data,"PSXDATA/GYM.PSX").exists()||new File(data,"DATA/GYM.SAT").exists();
         if(!found) {
-            new AlertDialog.Builder(this).setTitle("Tomb Raider data missing")
-                .setMessage("Tap DATA, then select the folder containing the original Tomb Raider 1 DATA folder or the GYM.PHD file.")
+            new AlertDialog.Builder(this).setTitle("Tomb Raider levels missing")
+                .setMessage("Tap DATA and import the extracted Tomb-Raider-1 folder or its ZIP. LaraForge supports the PC .PHD level files.")
                 .setPositiveButton("Import DATA",(d,w)->pickGameData()).setNegativeButton("Cancel",null).show();
             return;
         }
