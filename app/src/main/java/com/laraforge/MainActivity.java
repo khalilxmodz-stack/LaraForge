@@ -207,7 +207,7 @@ public class MainActivity extends Activity {
             status.setText("No matches found.");
             return;
         }
-        editor.requestFocus();
+        // Keep focus in the search field so the user can immediately refine the query.
         editor.setSelection(found,found+needle.length());
         editor.bringPointIntoView(found);
         int occurrence=1,scan=0;
