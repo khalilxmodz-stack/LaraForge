@@ -6,7 +6,7 @@ OUT="\${1:-$HOME/storage/downloads/LaraForge-OnDevice-Toolchain.zip}"
 
 for tool in clang clang++ ld.lld cmake ninja zip unzip; do
   command -v "$tool" >/dev/null 2>&1 || {
-    echo "Missing $tool. Install: pkg install clang lld cmake ninja ndk-sysroot libc++ zip unzip" >&2
+    echo "Missing $tool. Install: pkg install clang lld cmake ninja ndk-sysroot ndk-multilib-native-stubs libc++ zip unzip" >&2
     exit 1
   }
 done
@@ -14,12 +14,22 @@ done
   echo "Missing NDK sysroot or Clang resource headers. Install ndk-sysroot and clang." >&2
   exit 1
 }
-for lib in libandroid.so liblog.so libGLESv3.so libOpenSLES.so libc++_shared.so; do
-  find "$PREFIX/lib" -name "$lib" -print -quit | grep -q . || {
+for lib in libandroid.so liblog.so libGLESv3.so libOpenSLES.so; do
+  find "$PREFIX/$SYSROOT_TRIPLE/lib" -name "$lib" -print -quit | grep -q . || {
     echo "Android sysroot is missing $lib. Reinstall ndk-sysroot and libc++." >&2
     exit 1
   }
 done
+
+case "$(uname -m)" in
+  aarch64|arm64) SYSROOT_TRIPLE="aarch64-linux-android" ;;
+  arm*|armv*) SYSROOT_TRIPLE="arm-linux-androideabi" ;;
+  *) echo "Unsupported Termux host architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+[ -d "$PREFIX/$SYSROOT_TRIPLE/lib" ] || {
+  echo "Missing $PREFIX/$SYSROOT_TRIPLE/lib. Install ndk-multilib-native-stubs." >&2
+  exit 1
+}
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -32,6 +42,7 @@ done
 # Dereference Termux symlinks so LaraForge's ZIP importer can safely extract files.
 cp -aL "$PREFIX/include/." "$STAGE/usr/include/"
 cp -aL "$PREFIX/lib/." "$STAGE/usr/lib/"
+cp -aL "$PREFIX/$SYSROOT_TRIPLE" "$STAGE/usr/"
 for item in "$PREFIX"/share/cmake-* "$PREFIX"/share/llvm; do
   [ -e "$item" ] || continue
   cp -aL "$item" "$STAGE/usr/share/"
