@@ -290,7 +290,7 @@ public class MainActivity extends Activity {
                 File target=new File(imported,safeImportedName(name));
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
                     if(in==null)throw new IOException("Provider returned no stream");
-                    copyStream(in,target,1024L*1024L);
+                    copyStream(in,target,MAX_EDITOR_BYTES);
                 }
                 openFile(target);log("Opened imported source: "+relative(target));
                 return;
