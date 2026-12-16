@@ -1095,7 +1095,7 @@ public class MainActivity extends Activity {
                     copyStream(in,gym,16L*1024L*1024L);
                     return gym.isFile()&&gym.length()>0;
                 } catch(Exception e) {
-                    log("Could not prepare GYM.PHD: "+e.getMessage());
+                    android.util.Log.e("LaraForge","Could not prepare GYM.PHD",e);
                     return false;
                 }
             }
@@ -1162,6 +1162,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildProject() {
+        if(LocalNativeBuilder.isBuilding()) {
+            toast("A native BUILD is already running. Wait for it to finish.");
+            return;
+        }
         if(dirty&&!saveCurrent())return;
         if(!LocalToolchainManager.isReady(this)) {
             new AlertDialog.Builder(this).setTitle("Local compiler is not installed")
@@ -1177,6 +1181,10 @@ public class MainActivity extends Activity {
     }
 
     private void startLocalNativeBuild(boolean launchAfterBuild) {
+        if(LocalNativeBuilder.isBuilding()) {
+            toast("A native BUILD is already running.");
+            return;
+        }
         if(dirty&&!saveCurrent())return;
         java.util.Set<String> builtChanges=getSourceChanges();
         log("Starting local Android C/C++ build…");
@@ -1190,6 +1198,8 @@ public class MainActivity extends Activity {
                     remaining.removeAll(builtChanges);
                     if(remaining.isEmpty())preferences().edit().remove(PREF_SOURCE_CHANGES).apply();
                     else preferences().edit().putStringSet(PREF_SOURCE_CHANGES,remaining).apply();
+                    preferences().edit().putBoolean(PREF_FORCE_ORIGINAL_ENGINE,false)
+                        .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).apply();
                     log("Local NDK build succeeded • "+abi+" • "+formatBytes(library.length()));
                     boolean nativeAlreadyLoaded=!org.xproger.openlara.Wrapper.getLoadedNativeLibraryPath().isEmpty();
                     if(launchAfterBuild&&!nativeAlreadyLoaded) {
@@ -1212,6 +1222,30 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void restoreOriginalEngine() {
+        new AlertDialog.Builder(this).setTitle("Restore original OpenLara engine?")
+            .setMessage("Disable the custom native build and select the original engine packaged inside LaraForge. Your source files, game DATA and toolchain will be kept.")
+            .setNegativeButton("CANCEL",null)
+            .setPositiveButton("RESTORE ORIGINAL",(dialog,which)->{
+                preferences().edit().putBoolean(PREF_FORCE_ORIGINAL_ENGINE,true)
+                    .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+                for(String abi:Build.SUPPORTED_ABIS) {
+                    File custom=new File(new File(new File(getFilesDir(),"NativeBuild"),abi),"libgame_custom.so");
+                    if(custom.isFile()) {
+                        File disabled=new File(custom.getParentFile(),"libgame_custom.so.disabled");
+                        if(disabled.exists())disabled.delete();
+                        if(!custom.renameTo(disabled))custom.delete();
+                    }
+                }
+                new File(new File(getFilesDir(),"NativeBuild"),"build-info.txt").delete();
+                log("Original OpenLara engine selected. Custom native override disabled.");
+                toast("Original engine selected. Fully close and reopen LaraForge to unload the current native library.");
+                new AlertDialog.Builder(this).setTitle("Original engine selected")
+                    .setMessage("Android cannot unload a native library after it has been loaded into this process. Fully force-stop LaraForge, then reopen it; the packaged original engine will be used.")
+                    .setPositiveButton("OK",null).show();
+            }).show();
     }
 
     private void showToolchainDialog() {
@@ -1320,16 +1354,16 @@ public class MainActivity extends Activity {
         try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new BufferedOutputStream(raw))) {
             zipSourceDirectory(zip,sourceRoot,sourceRoot);
             zip.putNextEntry(new ZipEntry("LaraForge-SourceChanges.txt"));
-            String manifest="LaraForge workspace source changes\\n"
-                +"================================\\n"
+            String manifest="LaraForge workspace source changes\n"
+                +"================================\n"
                 +sourceChangesSummary()
-                +"\\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\\n";
+                +"\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\n";
             zip.write(manifest.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
             zip.putNextEntry(new ZipEntry("LaraForge-Deleted-Files.txt"));
             ArrayList<String> deleted=new ArrayList<>(deletedAssetPaths);
             Collections.sort(deleted);
-            for(String path:deleted)zip.write((path+"\\n").getBytes(StandardCharsets.UTF_8));
+            for(String path:deleted)zip.write((path+"\n").getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
             zip.finish();
         }
