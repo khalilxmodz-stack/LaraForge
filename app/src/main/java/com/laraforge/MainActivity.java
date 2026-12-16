@@ -799,10 +799,10 @@ public class MainActivity extends Activity {
             if(raw==null)throw new IOException("Cannot create destination ZIP");
             zipSourceDirectory(zip,sourceRoot,sourceRoot);
             zip.putNextEntry(new ZipEntry("LaraForge-SourceChanges.txt"));
-            String manifest="LaraForge workspace source changes\\n"
-                +"================================\\n"
+            String manifest="LaraForge workspace source changes\n"
+                +"================================\n"
                 +sourceChangesSummary()
-                +"\\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\\n";
+                +"\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\n";
             zip.write(manifest.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
             zip.finish();
