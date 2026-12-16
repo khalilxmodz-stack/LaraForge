@@ -17,6 +17,7 @@ public final class Wrapper implements GLSurfaceView.Renderer {
     }
     public static native void nativeInit(String contentDir,String cacheDir,int langId);
     public static native void nativeFree();
+    public static native void nativeLoadLevel(String levelFile);
     public static native void nativeReset();
     public static native void nativeResize(int x,int y,int w,int h);
     public static native void nativeUpdate();
@@ -34,6 +35,11 @@ public final class Wrapper implements GLSurfaceView.Renderer {
         if(!initialized||paused)return;
         nativeUpdate();nativeFrameBegin();nativeFrameRender();nativeFrameEnd();
     }
+    /** Must be called on the GLSurfaceView render thread. */
+    public void loadLevel(String levelFile) {
+        if(initialized && levelFile!=null && !levelFile.isEmpty()) nativeLoadLevel(levelFile);
+    }
+
     public void onTouch(MotionEvent event) {
         if(!initialized)return;
         int action=event.getActionMasked();
