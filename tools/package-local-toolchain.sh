@@ -6,7 +6,7 @@ OUT="${1:-$HOME/storage/downloads/LaraForge-OnDevice-Toolchain.zip}"
 
 for tool in clang clang++ ld.lld cmake ninja zip unzip; do
   command -v "$tool" >/dev/null 2>&1 || {
-    echo "Missing $tool. Install: pkg install clang lld cmake ninja ndk-sysroot ndk-multilib-native-stubs libc++ zip unzip" >&2
+    echo "Missing $tool. Install: pkg install clang lld cmake ninja ndk-sysroot ndk-multilib-native-stubs libc++ mesa-dev zip unzip" >&2
     exit 1
   }
 done
@@ -14,6 +14,15 @@ done
   echo "Missing NDK sysroot or Clang resource headers. Install ndk-sysroot and clang." >&2
   exit 1
 }
+# Termux's ndk-sysroot package intentionally omits EGL/GLES headers;
+# mesa-dev supplies the Khronos headers needed by OpenLara's Android renderer.
+for header in GLES3/gl3.h GLES3/gl3ext.h GLES2/gl2ext.h EGL/egl.h EGL/eglext.h KHR/khrplatform.h; do
+  [ -f "$PREFIX/include/$header" ] || {
+    echo "Missing Android graphics header: $PREFIX/include/$header" >&2
+    echo "Install mesa-dev, then rerun this script: pkg install mesa-dev" >&2
+    exit 1
+  }
+done
 case "$(uname -m)" in
   aarch64|arm64) SYSROOT_TRIPLE="aarch64-linux-android" ;;
   arm*|armv*) SYSROOT_TRIPLE="arm-linux-androideabi" ;;
