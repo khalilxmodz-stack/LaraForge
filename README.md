@@ -2,7 +2,15 @@
 
 LaraForge is an Android C/C++ workspace built around the OpenLara engine.
 
-## Version 0.9.0 — local native builds
+<p align="center">
+  <img src="laraforge-icon.png" alt="LaraForge application icon" width="150">
+</p>
+
+## In-game preview
+
+![LaraForge running OpenLara — Tomb Raider 1](preview.png)
+
+## Version 0.10.0 — resilient editor and local engine recovery
 
 - The APK packages the OpenLara engine source from the pinned `OpenLara/src` submodule as editable assets.
 - Source files are copied to app-private storage at `files/OpenLaraSource`.
@@ -13,6 +21,10 @@ LaraForge is an Android C/C++ workspace built around the OpenLara engine.
 - **RUN** detects saved C/C++ source changes and offers **BUILD & RUN** using the local compiler. With no pending source changes, it launches the currently installed engine.
 - The editor/build/run workflow has no GitHub token, cloud compiler, Termux runtime dependency or app internet permission.
 - **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or ZIP archive.
+- Deleted and renamed bundled source files are recorded in a persistent workspace tombstone manifest, so app recreation cannot restore them over the user's changes.
+- Empty user source files are preserved. Source writes use same-directory atomic rename, and the editor autosaves on pause and after short idle periods with an unsaved-exit warning.
+- Source extraction, external-source import, game DATA import and workspace ZIP export run on a background I/O worker.
+- Local BUILD is guarded against concurrent runs. A native custom-engine session is crash-guarded, and **ORIGINAL** disables the custom override and selects the packaged engine.
 
 ## Offline setup
 
@@ -72,7 +84,7 @@ files/NativeBuild/<abi>/libgame_custom.so
 files/NativeBuild/<abi>/libc++_shared.so
 ```
 
-When BUILD & RUN completes before the engine has been loaded in the current process, LaraForge launches the new engine immediately. If an older native library was already loaded, fully force-stop LaraForge and reopen it before pressing RUN; Android cannot unload and replace a native library inside an existing process. The packaged engine remains available as a fallback if the custom library cannot load.
+When BUILD & RUN completes before the engine has been loaded in the current process, LaraForge launches the new engine immediately. If an older native library was already loaded, fully force-stop LaraForge and reopen it before pressing RUN; Android cannot unload and replace a native library inside an existing process. The packaged engine remains available as a fallback if the custom library cannot load. A crash guard also selects the packaged engine on the next launch if the process ended while a custom-engine session was active. **ORIGINAL** in the editor disables the custom override. Because Android cannot unload an already loaded native library, force-stop and reopen LaraForge after selecting ORIGINAL.
 
 ## Game data
 
