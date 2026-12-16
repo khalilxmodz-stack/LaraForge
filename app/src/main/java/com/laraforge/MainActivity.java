@@ -862,7 +862,7 @@ public class MainActivity extends Activity {
                     log("Native library installed • "+abi+" • "+library.length()+" bytes • "+commit.substring(0,10));
                     new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Native engine built and installed")
-                        .setMessage("The Android NDK build succeeded. A new libgame.so has been installed in LaraForge's private files for "+abi+".\\n\\nFully close and reopen LaraForge so Android loads the new native library, then press RUN. The original APK and game data are kept.")
+                        .setMessage("The Android NDK build succeeded. A new libgame.so has been installed in LaraForge's private files for "+abi+".\n\nFully close and reopen LaraForge so Android loads the new native library, then press RUN. The original APK and game data are kept.")
                         .setPositiveButton("OK",null).show();
                 });
             }
