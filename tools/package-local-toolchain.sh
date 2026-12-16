@@ -46,7 +46,14 @@ for tool in clang clang++ ld.lld llvm-ar llvm-ranlib cmake ninja; do
 done
 # Dereference Termux symlinks so LaraForge's ZIP importer can safely extract files.
 cp -RL --preserve=mode,timestamps "$PREFIX/include/." "$STAGE/usr/include/"
-cp -RL --preserve=mode,timestamps "$PREFIX/lib/." "$STAGE/usr/lib/"
+# Some Termux packages leave dangling compatibility symlinks in usr/lib (for
+# example libtk.so when Tk is not installed). Skip those entries while
+# dereferencing valid links; copy each file separately to avoid hard-link errors.
+find -L "$PREFIX/lib" -type f -print0 | while IFS= read -r -d '' file; do
+  rel="${file#"$PREFIX/lib/"}"
+  mkdir -p "$STAGE/usr/lib/$(dirname "$rel")"
+  cp "$file" "$STAGE/usr/lib/$rel"
+done
 mkdir -p "$STAGE/usr/$SYSROOT_TRIPLE"
 cp -RL --preserve=mode,timestamps "$STUB_DIR" "$STAGE/usr/$SYSROOT_TRIPLE/lib"
 for item in "$PREFIX"/share/cmake-* "$PREFIX"/share/llvm; do
