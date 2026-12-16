@@ -57,9 +57,11 @@ public class MainActivity extends Activity {
     private final ArrayList<File> openFiles=new ArrayList<>();
     private boolean dirty=false, loadingFile=false, sourceReady=false;
     private final Handler mainHandler=new Handler(Looper.getMainLooper());
+    private final Object saveLock=new Object();
     private final Set<String> deletedAssetPaths=Collections.synchronizedSet(new HashSet<>());
     private Runnable pendingAutosave;
-    private long editRevision=0, openRequestGeneration=0;
+    private volatile long editRevision=0;
+    private long openRequestGeneration=0;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -176,7 +178,10 @@ public class MainActivity extends Activity {
             final String snapshot=editor.getText().toString();
             FILE_IO.execute(()->{
                 try {
-                    atomicWrite(target,snapshot.getBytes(StandardCharsets.UTF_8));
+                    synchronized(saveLock) {
+                        if(revision!=editRevision||!target.equals(selectedFile))return;
+                        atomicWrite(target,snapshot.getBytes(StandardCharsets.UTF_8));
+                    }
                     runOnUiThread(()->{
                         if(revision==editRevision&&target.equals(selectedFile)) {
                             dirty=false;
@@ -195,8 +200,13 @@ public class MainActivity extends Activity {
     private boolean saveCurrentSilently() {
         if(selectedFile==null||editor==null)return !dirty;
         if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+        final File target=selectedFile;
+        final byte[] snapshot=editor.getText().toString().getBytes(StandardCharsets.UTF_8);
+        editRevision++;
         try {
-            atomicWrite(selectedFile,editor.getText().toString().getBytes(StandardCharsets.UTF_8));
+            synchronized(saveLock) {
+                atomicWrite(target,snapshot);
+            }
             dirty=false;
             markSourceChanged(selectedFile);
             return true;
@@ -749,7 +759,17 @@ public class MainActivity extends Activity {
             return false;
         }
         if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
-        if(!write(selectedFile,editor.getText().toString()))return false;
+        final File target=selectedFile;
+        final byte[] snapshot=editor.getText().toString().getBytes(StandardCharsets.UTF_8);
+        editRevision++;
+        try {
+            synchronized(saveLock) {
+                atomicWrite(target,snapshot);
+            }
+        } catch(Exception e) {
+            toast("Write failed: "+e.getMessage());
+            return false;
+        }
         dirty=false;
         markSourceChanged(selectedFile);
         log("Saved "+relative(selectedFile)+" • source change recorded for next native build.");
@@ -783,8 +803,14 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Delete "+selectedFile.getName()+"?")
             .setMessage("Delete this file from the editable OpenLara source copy?")
             .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
-                File old=selectedFile;openFiles.remove(old);selectedFile=null;dirty=false;
-                if(old.delete()){markSourceDeleted(old);loadingFile=true;editor.setText("");loadingFile=false;updateTitle();refreshFiles();refreshTabs();log("Deleted "+relative(old));}
+                File old=selectedFile;
+                if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+                editRevision++;
+                openRequestGeneration++;
+                openFiles.remove(old);selectedFile=null;dirty=false;
+                boolean removed;
+                synchronized(saveLock) { removed=old.delete(); }
+                if(removed){markSourceDeleted(old);loadingFile=true;editor.setText("");loadingFile=false;updateTitle();refreshFiles();refreshTabs();log("Deleted "+relative(old));}
                 else {selectedFile=old;toast("Delete failed.");}
             }).show();
     }
@@ -1162,6 +1188,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildProject() {
+        if(!sourceReady) {
+            toast("OpenLara source workspace is still being prepared.");
+            return;
+        }
         if(LocalNativeBuilder.isBuilding()) {
             toast("A native BUILD is already running. Wait for it to finish.");
             return;
@@ -1396,6 +1426,10 @@ public class MainActivity extends Activity {
             ||lower.endsWith(".xml")||lower.endsWith(".txt")||lower.endsWith(".gradle");
     }
     private void runGame() {
+        if(!sourceReady) {
+            toast("OpenLara source workspace is still being prepared.");
+            return;
+        }
         if(dirty&&!saveCurrent())return;
         File data=gameDataDir();
         if(!ensureRunnableTR1Data(data)) {
