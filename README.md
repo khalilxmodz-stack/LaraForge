@@ -1,41 +1,40 @@
 # LaraForge
 
-LaraForge is an Android C/C++ learning workspace with the original OpenLara engine integrated as a native Android game.
+LaraForge is an Android C/C++ learning workspace built around the original OpenLara engine.
 
-## Version 0.3.0
+## Version 0.4.0
 
-### Native integration
-- Original OpenLara source pinned as a Git submodule from https://github.com/XProger/OpenLara.
-- Upstream Android JNI engine entry point compiled as libgame.so.
-- CMake + Android NDK native build integrated into the LaraForge Android Gradle application.
-- Native ABIs: arm64-v8a and armeabi-v7a.
-- In-app OpenGL ES 3.0 game surface and a dedicated game screen launched by RUN.
-- Existing editor supports local C++ file create/edit/save/rename/delete and syntax highlighting.
-- No Termux dependency, external shell, or Termux permission.
+- OpenLara source is pinned as a Git submodule.
+- CMake + Android NDK builds native `libgame.so` for `arm64-v8a` and `armeabi-v7a`.
+- The APK packages the OpenLara C/C++ source files from `OpenLara/src` as editable starter files.
+- On first launch, the source tree is extracted to app-private `files/OpenLaraSource`. Edits persist across launches.
+- The editor has a recursive source explorer, compact toolbar controls, syntax highlighting, and multi-file tabs with close buttons.
+- The **DATA** button imports game data through Android's folder picker.
+- **RUN** launches the native engine in an in-app OpenGL ES 3.0 surface.
+- No Termux dependency.
 
-## Native build
+## Build
 
 Requirements: JDK 17, Android SDK Platform 35, Android NDK 27.2.12479018, CMake 3.22.1, Gradle 8.7.
 
-Run:
-    gradle --no-daemon assembleDebug
+```sh
+gradle --no-daemon assembleDebug
+```
 
-APK output: app/build/outputs/apk/debug/app-debug.apk.
+Gradle packages source files from the pinned OpenLara submodule into the APK and compiles the native engine. APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-GitHub Actions checks out the pinned OpenLara submodule, compiles the native JNI engine and audio/compression sources, verifies both native ABIs are packaged, and uploads the APK.
+## Importing game data
 
-## Game data
+Use **DATA** in LaraForge and select the folder containing the original Tomb Raider 1 PC `DATA` folder (or select the `DATA` folder itself). LaraForge copies the files into its app-specific OpenLara content directory.
 
-Tap RUN to open the native OpenLara renderer inside LaraForge. OpenLara is an engine; copyrighted Tomb Raider game data is not included in this repository or APK. Place legally obtained compatible game data in:
+For the first test, use the original 1996 PC/DOS Tomb Raider 1 data from a copy you own. The key level file is `DATA/GYM.PHD` (or `GYM.PHD` if you selected the DATA folder itself). Do not use Tomb Raider I–III Remastered data; it is not the original data layout expected by this engine path.
 
-    Android/data/com.laraforge/files/OpenLara/
+OpenLara recognizes original PS1 data such as `PSXDATA/GYM.PSX` too, but the simplest first test is the original PC/DOS TR1 `.PHD` files. See https://docs.libretro.com/library/openlara/ for supported extensions and folder layout.
 
-A successful APK build verifies native compilation and packaging. A playable level still depends on compatible game data being present and must be tested on-device.
+## Important source-editing behavior
 
-## Build behavior
-
-The installed app does not contain a self-hosted Android NDK compiler. BUILD explains that native C++ changes are compiled when a new APK is built by Android Gradle/NDK (for example through GitHub Actions). Editing C++ in the workspace does not hot-recompile the packaged engine. RUN launches the bundled native OpenLara engine.
+The editor opens a writable copy of the OpenLara source tree extracted from the APK. Saving edits changes that local source copy, not the pinned Git submodule used by CI. The native library inside an installed APK is already compiled; changing a C++ file in the editor does not hot-recompile or patch `libgame.so`. To run modified engine code, merge the edited source file back into the repository and rebuild the APK with Android NDK. On-device NDK compilation is not implemented.
 
 ## Licensing
 
-OpenLara is included as a pinned Git submodule. Its upstream BSD 2-Clause license and notices remain in the submodule. LaraForge does not bundle copyrighted Tomb Raider game data; users must provide their own legally obtained data files.
+OpenLara source and its upstream BSD 2-Clause license are retained. LaraForge does not distribute copyrighted Tomb Raider level, audio, or video data. Import data only from a copy you are legally entitled to use.
