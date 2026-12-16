@@ -5,20 +5,36 @@ import android.os.Process;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Builds the OpenLara Android native target with the imported on-device Clang. */
 final class LocalNativeBuilder {
     interface Listener { void progress(String s); void success(File library,String abi); void failure(String s); }
     private static final String INIT="    Game::init();";
     private static final String FREE="JNI_METHOD(void, nativeFree)(JNIEnv* env) {";
+    private static final AtomicBoolean BUILDING=new AtomicBoolean(false);
     private LocalNativeBuilder() {}
 
-    static void start(Context c,File sourceRoot,Listener listener) {
+    static boolean isBuilding() { return BUILDING.get(); }
+
+    static boolean start(Context c,File sourceRoot,Listener listener) {
+        if(!BUILDING.compareAndSet(false,true)) {
+            listener.failure("A local build is already running. Wait for it to finish before starting another BUILD.");
+            return false;
+        }
         Context app=c.getApplicationContext();
-        new Thread(() -> {
-            try { build(app,sourceRoot,listener); }
-            catch(Exception e){listener.failure(e.getMessage()==null?e.toString():e.getMessage());}
-        },"LaraForge-local-build").start();
+        try {
+            new Thread(() -> {
+                try { build(app,sourceRoot,listener); }
+                catch(Exception e){listener.failure(e.getMessage()==null?e.toString():e.getMessage());}
+                finally { BUILDING.set(false); }
+            },"LaraForge-local-build").start();
+            return true;
+        } catch(Throwable startFailure) {
+            BUILDING.set(false);
+            listener.failure("Could not start the local build: "+startFailure);
+            return false;
+        }
     }
 
     private static void build(Context c,File src,Listener listener) throws Exception {
