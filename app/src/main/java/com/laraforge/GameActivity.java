@@ -66,13 +66,29 @@ public final class GameActivity extends Activity {
         File customLibrary=findInstalledNativeLibrary();
         try {
             Wrapper.loadNativeLibrary(customLibrary==null?null:customLibrary.getAbsolutePath());
-        } catch(UnsatisfiedLinkError error) {
-            new AlertDialog.Builder(this).setTitle("Native engine could not be loaded")
-                .setMessage("The downloaded native library could not be loaded. Remove the custom build from NativeBuild and restart LaraForge.\n\n"+error.getMessage())
-                .setPositiveButton("Exit",(d,w)->finish()).show();
-            return;
+        } catch(UnsatisfiedLinkError customError) {
+            if(customLibrary!=null) {
+                File rejected=new File(customLibrary.getParentFile(),"libgame_custom.so.failed");
+                customLibrary.renameTo(rejected);
+                Toast.makeText(this,"Custom native build failed to load. Starting the original engine.",Toast.LENGTH_LONG).show();
+                try {
+                    Wrapper.loadNativeLibrary(null);
+                } catch(UnsatisfiedLinkError originalError) {
+                    showNativeLoadFailure(originalError);
+                    return;
+                }
+            } else {
+                showNativeLoadFailure(customError);
+                return;
+            }
         }
         startGameSurface();
+    }
+
+    private void showNativeLoadFailure(UnsatisfiedLinkError error) {
+        new AlertDialog.Builder(this).setTitle("OpenLara native engine could not be loaded")
+            .setMessage(error.getMessage())
+            .setPositiveButton("Exit",(d,w)->finish()).show();
     }
 
     private File findInstalledNativeLibrary() {
