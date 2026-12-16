@@ -21,6 +21,7 @@ public final class GameActivity extends Activity {
     private Wrapper renderer;
     private File content;
     private TextView levelHint;
+    private boolean closing=false;
 
     private static final String[][] TR1_LEVELS={
         {"Lara's Home / Training","GYM.PHD"},
@@ -164,8 +165,18 @@ public final class GameActivity extends Activity {
     }
 
     private void returnToEditor() {
-        // MainActivity remains underneath this screen; finish returns to its open tabs.
-        finish();
+        // Release the native engine while the GL thread/context is still alive,
+        // then reveal the existing editor Activity and its open tabs.
+        if(closing)return;
+        closing=true;
+        if(surface!=null&&renderer!=null) {
+            surface.queueEvent(()->{
+                renderer.onDestroy();
+                runOnUiThread(this::finish);
+            });
+        } else {
+            finish();
+        }
     }
 
     private boolean hasTR1Data(File dir) {
@@ -204,7 +215,7 @@ public final class GameActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if(surface!=null&&renderer!=null)surface.queueEvent(()->renderer.onDestroy());
+        if(!closing&&surface!=null&&renderer!=null)surface.queueEvent(()->renderer.onDestroy());
         super.onDestroy();
     }
 
