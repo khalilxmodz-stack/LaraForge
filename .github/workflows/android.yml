@@ -25,10 +25,14 @@ jobs:
           from pathlib import Path, PurePosixPath
           from zipfile import ZipFile
           root = Path("OpenLara/src").resolve()
-          overlay = Path("runtime_overrides/source-overrides.zip")
-          if overlay.is_file():
-              with ZipFile(overlay) as archive:
+          package = Path("runtime_overrides/source-package.zip")
+          if package.is_file():
+              deleted = []
+              with ZipFile(package) as archive:
                   for item in archive.infolist():
+                      if item.filename == ".laraforge-deleted-files.txt":
+                          deleted = archive.read(item).decode("utf-8").splitlines()
+                          continue
                       rel = PurePosixPath(item.filename)
                       if rel.is_absolute() or not rel.parts or any(part in ("", ".", "..") for part in rel.parts):
                           raise SystemExit(f"Unsafe source path in overlay: {item.filename}")
@@ -37,10 +41,8 @@ jobs:
                           raise SystemExit(f"Source path escaped OpenLara/src: {item.filename}")
                       target.parent.mkdir(parents=True, exist_ok=True)
                       target.write_bytes(archive.read(item))
-          deleted = Path("runtime_overrides/deleted-files.txt")
-          if deleted.is_file():
-              for line in deleted.read_text(encoding="utf-8").splitlines():
-                  value = line.strip()
+              for value in deleted:
+                  value = value.strip()
                   if not value:
                       continue
                   rel = PurePosixPath(value)
@@ -51,7 +53,7 @@ jobs:
                       raise SystemExit(f"Deleted path escaped OpenLara/src: {value}")
                   if target.is_file():
                       target.unlink()
-          print("Editor source overrides applied before the NDK configure/build.")
+          print("Editor source overlay applied before the Android NDK build.")
           PY
       - name: Set up Java 17
         uses: actions/setup-java@v5
