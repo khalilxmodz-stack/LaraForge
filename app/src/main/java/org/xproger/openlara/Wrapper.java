@@ -7,6 +7,8 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public final class Wrapper implements GLSurfaceView.Renderer {
+    static { System.loadLibrary("game"); }
+
     private final String contentDir,cacheDir;
     private volatile boolean initialized=false,paused=false;
     public Wrapper(String contentDir,String cacheDir) {
@@ -23,15 +25,17 @@ public final class Wrapper implements GLSurfaceView.Renderer {
     public static native void nativeFrameRender();
     public static native void nativeTouch(int id,int state,float x,float y);
     public static native void nativeSoundState(boolean active);
+
     @Override public void onSurfaceCreated(GL10 gl,EGLConfig config) {
         if(!initialized){nativeInit(contentDir,cacheDir,getLanguage());initialized=true;nativeSoundState(!paused);}
     }
-    @Override public void onSurfaceChanged(GL10 gl,int width,int height){nativeResize(0,0,width,height);}
+    @Override public void onSurfaceChanged(GL10 gl,int width,int height){if(initialized)nativeResize(0,0,width,height);}
     @Override public void onDrawFrame(GL10 gl) {
         if(!initialized||paused)return;
-        nativeUpdate(); nativeFrameBegin(); nativeFrameRender(); nativeFrameEnd();
+        nativeUpdate();nativeFrameBegin();nativeFrameRender();nativeFrameEnd();
     }
     public void onTouch(MotionEvent event) {
+        if(!initialized)return;
         int action=event.getActionMasked();
         int state=(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN)?2:
                   (action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)?1:
@@ -40,12 +44,12 @@ public final class Wrapper implements GLSurfaceView.Renderer {
         if(action==MotionEvent.ACTION_MOVE) {
             for(int i=0;i<event.getPointerCount();i++)nativeTouch(event.getPointerId(i),3,event.getX(i),event.getY(i));
         } else {
-            int i=event.getActionIndex(); nativeTouch(event.getPointerId(i),state,event.getX(i),event.getY(i));
+            int i=event.getActionIndex();nativeTouch(event.getPointerId(i),state,event.getX(i),event.getY(i));
         }
     }
     public void onKey(int keyCode,boolean down){if(initialized)nativeTouch(0,down?-2:-1,keyCode,0);}
     public void onPause(){paused=true;if(initialized)nativeSoundState(false);}
-    public void onResume(){paused=false;if(initialized){nativeSoundState(true);nativeReset();}}
+    public void onResume(){paused=false;if(initialized)nativeSoundState(true);}
     public void onDestroy(){if(initialized){nativeFree();initialized=false;}}
     private int getLanguage(){
         String l=Locale.getDefault().getLanguage();
