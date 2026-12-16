@@ -1,24 +1,52 @@
 plugins {
     id 'com.android.application'
 }
+
+def openLaraSourceDir = rootProject.file("OpenLara/src")
+def generatedOpenLaraAssets = layout.buildDirectory.dir("generated/openlaraAssets")
+
+tasks.register("prepareOpenLaraSourceAssets", Sync) {
+    from(openLaraSourceDir) {
+        include '**/*.h', '**/*.hpp', '**/*.cpp', '**/*.c', '**/*.cc', '**/*.inl'
+        include '**/*.glsl', '**/*.vert', '**/*.frag', '**/*.inc'
+        include '**/*.json', '**/*.xml', '**/CMakeLists.txt'
+        into 'openlara_source'
+    }
+    from(rootProject.file("OpenLara/LICENSE")) {
+        into 'openlara_source'
+    }
+    into generatedOpenLaraAssets
+}
+
 android {
     namespace 'com.laraforge'
     compileSdk 35
     ndkVersion '27.2.12479018'
+
     defaultConfig {
         applicationId 'com.laraforge'
         minSdk 23
         targetSdk 35
-        versionCode 3
-        versionName '0.3.0'
+        versionCode 4
+        versionName '0.4.0'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         externalNativeBuild { cmake { cppFlags '-std=c++11' } }
     }
+
+    sourceSets {
+        main.assets.srcDir(generatedOpenLaraAssets)
+    }
+
     externalNativeBuild {
         cmake { path file('CMakeLists.txt'); version '3.22.1' }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn(tasks.named('prepareOpenLaraSourceAssets'))
 }
