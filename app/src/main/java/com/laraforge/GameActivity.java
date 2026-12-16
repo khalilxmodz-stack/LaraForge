@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
+import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -23,6 +24,10 @@ public final class GameActivity extends Activity {
     private File content;
     private TextView levelHint;
     private boolean closing=false;
+    private boolean customEngineActive=false;
+    private static final String PREFS="laraforge_preferences";
+    private static final String PREF_FORCE_ORIGINAL="force_original_engine";
+    private static final String PREF_CUSTOM_SESSION_OPEN="custom_engine_session_open";
 
     private static final String[][] TR1_LEVELS={
         {"Lara's Home / Training","GYM.PHD"},
@@ -63,14 +68,33 @@ public final class GameActivity extends Activity {
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         );
 
-        File customLibrary=findInstalledNativeLibrary();
+        SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+        boolean previousCustomSession=prefs.getBoolean(PREF_CUSTOM_SESSION_OPEN,false);
+        if(previousCustomSession) {
+            // A previous custom-engine game session did not close cleanly. A native
+            // crash kills the process before Java can catch it, so fail safe to stock.
+            prefs.edit().putBoolean(PREF_FORCE_ORIGINAL,true)
+                .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+            Toast.makeText(this,"The previous custom engine session ended unexpectedly. The original engine was restored.",Toast.LENGTH_LONG).show();
+        }
+        boolean forceOriginal=prefs.getBoolean(PREF_FORCE_ORIGINAL,false);
+        File customLibrary=forceOriginal?null:findInstalledNativeLibrary();
+        customEngineActive=customLibrary!=null;
+        if(customEngineActive) {
+            // Persist before loading/running native code; an abrupt native process
+            // crash leaves this marker for the next launch to detect.
+            prefs.edit().putBoolean(PREF_CUSTOM_SESSION_OPEN,true).commit();
+        }
         try {
             Wrapper.loadNativeLibrary(customLibrary==null?null:customLibrary.getAbsolutePath());
         } catch(UnsatisfiedLinkError customError) {
             if(customLibrary!=null) {
                 File rejected=new File(customLibrary.getParentFile(),"libgame_custom.so.failed");
                 customLibrary.renameTo(rejected);
-                Toast.makeText(this,"Custom native build failed to load. Starting the original engine.",Toast.LENGTH_LONG).show();
+                prefs.edit().putBoolean(PREF_FORCE_ORIGINAL,true)
+                    .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+                customEngineActive=false;
+                Toast.makeText(this,"Custom engine could not load. The original engine is now selected.",Toast.LENGTH_LONG).show();
                 try {
                     Wrapper.loadNativeLibrary(null);
                 } catch(UnsatisfiedLinkError originalError) {
@@ -204,9 +228,18 @@ public final class GameActivity extends Activity {
         if(surface!=null&&renderer!=null) {
             surface.queueEvent(()->{
                 renderer.onDestroy();
+                if(customEngineActive) {
+                    getSharedPreferences(PREFS,MODE_PRIVATE).edit()
+                        .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+                    customEngineActive=false;
+                }
                 runOnUiThread(this::finish);
             });
-        } else finish();
+        } else {
+            if(customEngineActive)getSharedPreferences(PREFS,MODE_PRIVATE).edit()
+                .putBoolean(PREF_CUSTOM_SESSION_OPEN,false).commit();
+            finish();
+        }
     }
 
     private boolean hasTR1Data(File dir) {
@@ -219,11 +252,50 @@ public final class GameActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if(renderer!=null&&(e.getAction()==KeyEvent.ACTION_DOWN||e.getAction()==KeyEvent.ACTION_UP)) {
-            renderer.onKey(e.getKeyCode(),e.getAction()==KeyEvent.ACTION_DOWN);
+        int code=e.getKeyCode();
+        // Android owns BACK and volume keys. Let them reach the system so Back
+        // exits to the editor and volume buttons continue to control media volume.
+        if(code==KeyEvent.KEYCODE_BACK || code==KeyEvent.KEYCODE_VOLUME_UP
+            || code==KeyEvent.KEYCODE_VOLUME_DOWN || code==KeyEvent.KEYCODE_VOLUME_MUTE
+            || code==KeyEvent.KEYCODE_POWER || code==KeyEvent.KEYCODE_HOME
+            || code==KeyEvent.KEYCODE_MENU) {
+            return super.dispatchKeyEvent(e);
+        }
+        if(renderer!=null && (e.getAction()==KeyEvent.ACTION_DOWN||e.getAction()==KeyEvent.ACTION_UP)
+            && isGameControlKey(code)) {
+            renderer.onKey(code,e.getAction()==KeyEvent.ACTION_DOWN);
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    private boolean isGameControlKey(int code) {
+        switch(code) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_W:
+            case KeyEvent.KEYCODE_A:
+            case KeyEvent.KEYCODE_S:
+            case KeyEvent.KEYCODE_D:
+            case KeyEvent.KEYCODE_UP:
+            case KeyEvent.KEYCODE_DOWN:
+            case KeyEvent.KEYCODE_LEFT:
+            case KeyEvent.KEYCODE_RIGHT:
+            case KeyEvent.KEYCODE_SPACE:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_SHIFT_LEFT:
+            case KeyEvent.KEYCODE_SHIFT_RIGHT:
+            case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_CTRL_RIGHT:
+            case KeyEvent.KEYCODE_ALT_LEFT:
+            case KeyEvent.KEYCODE_ALT_RIGHT:
+                return true;
+            default:
+                return false;
+        }
     }
 
     @Override public void onBackPressed() { returnToEditor(); }
