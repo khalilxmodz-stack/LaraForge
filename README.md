@@ -32,7 +32,7 @@ The compiler executables must match the architecture of the running LaraForge pr
 Termux is only a one-time packaging helper; LaraForge does not depend on it after import. On the phone, install the required packages (this initial package installation may need internet access):
 
 ```sh
-pkg install clang lld cmake ninja ndk-sysroot libc++ zip unzip
+pkg install clang lld cmake ninja ndk-sysroot ndk-multilib-native-stubs libc++ zip unzip
 ```
 
 Copy `tools/package-local-toolchain.sh` into Termux and run:
