@@ -45,13 +45,13 @@ for tool in clang clang++ ld.lld llvm-ar llvm-ranlib cmake ninja; do
   chmod 755 "$STAGE/usr/bin/$tool"
 done
 # Dereference Termux symlinks so LaraForge's ZIP importer can safely extract files.
-cp -aL "$PREFIX/include/." "$STAGE/usr/include/"
-cp -aL "$PREFIX/lib/." "$STAGE/usr/lib/"
+cp -RL --preserve=mode,timestamps "$PREFIX/include/." "$STAGE/usr/include/"
+cp -RL --preserve=mode,timestamps "$PREFIX/lib/." "$STAGE/usr/lib/"
 mkdir -p "$STAGE/usr/$SYSROOT_TRIPLE"
-cp -aL "$STUB_DIR" "$STAGE/usr/$SYSROOT_TRIPLE/lib"
+cp -RL --preserve=mode,timestamps "$STUB_DIR" "$STAGE/usr/$SYSROOT_TRIPLE/lib"
 for item in "$PREFIX"/share/cmake-* "$PREFIX"/share/llvm; do
   [ -e "$item" ] || continue
-  cp -aL "$item" "$STAGE/usr/share/"
+  cp -RL --preserve=mode,timestamps "$item" "$STAGE/usr/share/"
 done
 
 cat > "$STAGE/toolchain.properties" <<EOF
