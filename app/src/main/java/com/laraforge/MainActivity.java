@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "laraforge_preferences";
     private static final String PREF_DATA_URI = "remembered_data_uri";
     private static final String PREF_DATA_KIND = "remembered_data_kind";
+    private static final String PREF_SOURCE_CHANGES = "modified_source_files";
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File sourceRoot, selectedFile, currentDirectory;
     private LinearLayout tabStrip;
@@ -412,7 +413,8 @@ public class MainActivity extends Activity {
         }
         if(!write(selectedFile,editor.getText().toString())) return false;
         dirty=false;
-        log("Saved "+relative(selectedFile));
+        markSourceChanged(selectedFile);
+        log("Saved "+relative(selectedFile)+" • source change recorded for next native build.");
         refreshFiles();
         return true;
     }
@@ -431,6 +433,8 @@ public class MainActivity extends Activity {
             if(target.exists()){toast("Name already exists.");return;}
             if(!saveCurrent()) return;
             if(old.renameTo(target)){
+                markSourceDeleted(old);
+                markSourceChanged(target);
                 int index=openFiles.indexOf(old);if(index>=0)openFiles.set(index,target);
                 selectedFile=target;dirty=false;openFile(target);refreshFiles();
             } else toast("Rename failed.");
@@ -442,7 +446,7 @@ public class MainActivity extends Activity {
             .setMessage("Delete this file from the editable OpenLara source copy?")
             .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                 File old=selectedFile;openFiles.remove(old);selectedFile=null;dirty=false;
-                if(old.delete()){loadingFile=true;editor.setText("");loadingFile=false;updateTitle();refreshFiles();refreshTabs();log("Deleted "+relative(old));}
+                if(old.delete()){markSourceDeleted(old);loadingFile=true;editor.setText("");loadingFile=false;updateTitle();refreshFiles();refreshTabs();log("Deleted "+relative(old));}
                 else {selectedFile=old;toast("Delete failed.");}
             }).show();
     }
@@ -719,10 +723,63 @@ public class MainActivity extends Activity {
         File f=getExternalFilesDir("OpenLara");if(f==null)f=new File(getFilesDir(),"OpenLara");
         if(!f.exists())f.mkdirs();return f;
     }
+    private String sourcePathForBuild(File file) {
+        try {
+            String root=sourceRoot.getCanonicalPath();
+            String path=file.getCanonicalPath();
+            if(!path.startsWith(root+File.separator))return null;
+            String relativePath=sourceRoot.toURI().relativize(file.toURI()).getPath();
+            if(relativePath.startsWith("Imported/")||relativePath.startsWith(".legacy-source-backup/"))return null;
+            return relativePath;
+        } catch(Exception e) {
+            return null;
+        }
+    }
+
+    private java.util.Set<String> getSourceChanges() {
+        java.util.Set<String> stored=preferences().getStringSet(PREF_SOURCE_CHANGES,java.util.Collections.emptySet());
+        return new java.util.TreeSet<>(stored);
+    }
+
+    private void markSourceChanged(File file) {
+        String path=sourcePathForBuild(file);
+        if(path==null||!isSourceFile(file.getName()))return;
+        java.util.Set<String> changes=getSourceChanges();
+        changes.remove("!"+path);
+        changes.add(path);
+        preferences().edit().putStringSet(PREF_SOURCE_CHANGES,changes).apply();
+    }
+
+    private void markSourceDeleted(File file) {
+        String path=sourcePathForBuild(file);
+        if(path==null||!isSourceFile(file.getName()))return;
+        java.util.Set<String> changes=getSourceChanges();
+        changes.remove(path);
+        changes.add("!"+path);
+        preferences().edit().putStringSet(PREF_SOURCE_CHANGES,changes).apply();
+    }
+
+    private String sourceChangesSummary() {
+        java.util.Set<String> changes=getSourceChanges();
+        if(changes.isEmpty())return "No saved source edits are waiting for a native rebuild.";
+        StringBuilder summary=new StringBuilder();
+        summary.append(changes.size()).append(" source change(s) saved:\\n");
+        int shown=0;
+        for(String path:changes) {
+            if(shown++==8) {
+                summary.append("… and ").append(changes.size()-8).append(" more");
+                break;
+            }
+            summary.append(path.startsWith("!")?"Deleted: ":"Modified: ")
+                .append(path.startsWith("!")?path.substring(1):path).append('\\n');
+        }
+        return summary.toString();
+    }
+
     private void buildProject() {
         if(dirty&&!saveCurrent())return;
-        new AlertDialog.Builder(this).setTitle("Apply native source changes")
-            .setMessage("Your C/C++ edits are saved in the project workspace. The currently installed game uses a precompiled libgame.so, so arbitrary C/C++ edits cannot run until that native library is rebuilt. Export the source tree ZIP, rebuild the Android APK with the NDK, then install the rebuilt APK to run those code changes.")
+        new AlertDialog.Builder(this).setTitle("BUILD & APPLY • native changes")
+            .setMessage(sourceChangesSummary()+"\\nThe editor now saves real OpenLara source files. C/C++ changes are recorded here, but the running game uses a compiled libgame.so. To make arbitrary code edits affect gameplay, that library must be rebuilt with the Android NDK and installed as an updated APK. Export the workspace to continue with the native build.")
             .setPositiveButton("Export source ZIP",(d,w)->exportSourceTree())
             .setNegativeButton("Close",null).show();
     }
