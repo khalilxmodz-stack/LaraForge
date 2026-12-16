@@ -21,7 +21,7 @@ public final class CppSyntaxHighlighter implements TextWatcher {
     private static final int PLAIN = Color.rgb(225, 229, 235);
 
     private static final Pattern TOKENS = Pattern.compile(
-        "//[^\\n]*|/\\*[\\s\\S]*?\\*/|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'(?:\\\\.|[^'\\\\])*'|^\\s*#.*$|\\b(?:alignas|alignof|asm|auto|break|case|catch|class|const|constexpr|continue|default|delete|do|else|enum|explicit|extern|for|friend|goto|if|inline|mutable|namespace|new|noexcept|operator|private|protected|public|register|reinterpret_cast|return|sizeof|static|static_assert|struct|switch|template|this|throw|try|typedef|typename|union|using|virtual|volatile|while|override|nullptr|true|false)\\b|\\b(?:void|bool|char|short|int|long|float|double|signed|unsigned|wchar_t|string|size_t|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t)\\b|\\b\\d+(?:\\.\\d+)?(?:[uUlLfF]{0,3})\\b|\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        "(?m)//[^\\n]*|/\\*[\\s\\S]*?\\*/|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'(?:\\\\.|[^'\\\\])*'|^\\s*#.*$|\\b(?:alignas|alignof|asm|auto|break|case|catch|class|const|constexpr|continue|default|delete|do|else|enum|explicit|extern|for|friend|goto|if|inline|mutable|namespace|new|noexcept|operator|private|protected|public|register|reinterpret_cast|return|sizeof|static|static_assert|struct|switch|template|this|throw|try|typedef|typename|union|using|virtual|volatile|while|override|nullptr|true|false)\\b|\\b(?:void|bool|char|short|int|long|float|double|signed|unsigned|wchar_t|string|size_t|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t)\\b|\\b\\d+(?:\\.\\d+)?(?:[uUlLfF]{0,3})\\b|\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
     );
 
     private final EditText editor;
