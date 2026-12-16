@@ -792,11 +792,13 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("BUILD LOCALLY • Android Clang")
             .setMessage("Compile the saved OpenLara C/C++ engine sources on this phone, link a new libgame.so, and install it locally. No source upload, GitHub token or internet connection is used.")
-            .setPositiveButton("Build engine",(d,w)->startLocalNativeBuild())
+            .setPositiveButton("Build engine",(d,w)->startLocalNativeBuild(false))
             .setNegativeButton("Cancel",null).show();
     }
 
-    private void startLocalNativeBuild() {
+    private void startLocalNativeBuild(boolean launchAfterBuild) {
+        if(dirty&&!saveCurrent())return;
+        java.util.Set<String> builtChanges=getSourceChanges();
         log("Starting local Android C/C++ build…");
         LocalNativeBuilder.start(this,sourceRoot,new LocalNativeBuilder.Listener() {
             @Override public void progress(String message) {
@@ -804,10 +806,22 @@ public class MainActivity extends Activity {
             }
             @Override public void success(File library,String abi) {
                 runOnUiThread(()->{
+                    java.util.Set<String> remaining=getSourceChanges();
+                    remaining.removeAll(builtChanges);
+                    if(remaining.isEmpty())preferences().edit().remove(PREF_SOURCE_CHANGES).apply();
+                    else preferences().edit().putStringSet(PREF_SOURCE_CHANGES,remaining).apply();
                     log("Local NDK build succeeded • "+abi+" • "+formatBytes(library.length()));
-                    new AlertDialog.Builder(MainActivity.this).setTitle("Native engine built locally")
-                        .setMessage("Clang compiled the edited OpenLara sources on this phone. The new libgame.so is installed for "+abi+".\n\nFully close LaraForge and open it again, then press RUN to load the new engine. No GitHub connection was used.")
-                        .setPositiveButton("OK",null).show();
+                    boolean nativeAlreadyLoaded=!org.xproger.openlara.Wrapper.getLoadedNativeLibraryPath().isEmpty();
+                    if(launchAfterBuild&&!nativeAlreadyLoaded) {
+                        runGame();
+                    } else {
+                        String detail=nativeAlreadyLoaded
+                            ? "The previous native library is already loaded in this app process. Fully close/force-stop LaraForge, reopen it, then press RUN."
+                            : "The new engine is ready. Press RUN to launch it.";
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Native engine built locally")
+                            .setMessage("Clang compiled the edited OpenLara sources on this phone. The new libgame.so is installed for "+abi+".\n\n"+detail+" No GitHub connection was used.")
+                            .setPositiveButton("OK",null).show();
+                    }
                 });
             }
             @Override public void failure(String message) {
@@ -954,6 +968,20 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data is incomplete")
                 .setMessage("OpenLara needs a valid DATA/GYM.PHD file to identify Tomb Raider 1. Import the Tomb-Raider-1 folder or its ZIP; LaraForge maps the imported levels to the filenames expected by OpenLara.")
                 .setPositiveButton("Import DATA",(d,w)->pickGameData()).setNegativeButton("Cancel",null).show();
+            return;
+        }
+        if(!getSourceChanges().isEmpty()) {
+            if(!LocalToolchainManager.isReady(this)) {
+                new AlertDialog.Builder(this).setTitle("Local compiler required")
+                    .setMessage("Saved C/C++ changes are waiting to be compiled. Import the local Clang toolchain once, then press RUN again.")
+                    .setPositiveButton("IMPORT TOOLCHAIN",(d,w)->pickLocalToolchain())
+                    .setNegativeButton("Cancel",null).show();
+            } else {
+                new AlertDialog.Builder(this).setTitle("Build modified engine before RUN?")
+                    .setMessage(sourceChangesSummary()+"\nLaraForge will compile the modified engine locally, without GitHub or internet, before launching it.")
+                    .setPositiveButton("BUILD & RUN",(d,w)->startLocalNativeBuild(true))
+                    .setNegativeButton("Cancel",null).show();
+            }
             return;
         }
         startActivity(new Intent(this,GameActivity.class));
