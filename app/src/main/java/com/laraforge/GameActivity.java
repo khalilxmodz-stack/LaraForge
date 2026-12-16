@@ -3,8 +3,8 @@ package com.laraforge;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.opengl.GLSurfaceView;
-import android.os.Bundle;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -53,7 +53,7 @@ public final class GameActivity extends Activity {
         if(content==null)content=new File(getFilesDir(),"OpenLara");
         if(!hasTR1Data(content)) {
             new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data missing")
-                .setMessage("A valid Tomb Raider 1 training level is required: DATA/GYM.PHD (or PSX/Saturn GYM data). Use DATA to import the original level files.")
+                .setMessage("A valid Tomb Raider 1 training level is required. Import the original game DATA first.")
                 .setPositiveButton("OK",(d,w)->finish()).show();
             return;
         }
@@ -68,11 +68,23 @@ public final class GameActivity extends Activity {
             Wrapper.loadNativeLibrary(customLibrary==null?null:customLibrary.getAbsolutePath());
         } catch(UnsatisfiedLinkError error) {
             new AlertDialog.Builder(this).setTitle("Native engine could not be loaded")
-                .setMessage("The downloaded native library could not be loaded. LaraForge will try the APK's original engine.\\n\\n"+error.getMessage())
-                .setPositiveButton("Continue",(d,w)->startOriginalEngine())
-                .setNegativeButton("Exit",(d,w)->finish()).show();
+                .setMessage("The downloaded native library could not be loaded. Remove the custom build from NativeBuild and restart LaraForge.\n\n"+error.getMessage())
+                .setPositiveButton("Exit",(d,w)->finish()).show();
             return;
         }
+        startGameSurface();
+    }
+
+    private File findInstalledNativeLibrary() {
+        File root=new File(getFilesDir(),"NativeBuild");
+        for(String abi:Build.SUPPORTED_ABIS) {
+            File candidate=new File(new File(root,abi),"libgame_custom.so");
+            if(candidate.isFile()&&candidate.length()>1024)return candidate;
+        }
+        return null;
+    }
+
+    private void startGameSurface() {
         renderer=new Wrapper(content.getAbsolutePath(),getCacheDir().getAbsolutePath());
         surface=new GLSurfaceView(this);
         surface.setEGLContextClientVersion(3);
@@ -111,26 +123,6 @@ public final class GameActivity extends Activity {
         setContentView(root);
     }
 
-    private File findInstalledNativeLibrary() {
-        File root=new File(getFilesDir(),"NativeBuild");
-        for(String abi:Build.SUPPORTED_ABIS) {
-            File candidate=new File(new File(root,abi),"libgame_custom.so");
-            if(candidate.isFile()&&candidate.length()>1024)return candidate;
-        }
-        return null;
-    }
-
-    private void startOriginalEngine() {
-        try {
-            Wrapper.loadNativeLibrary(null);
-            renderer=new Wrapper(content.getAbsolutePath(),getCacheDir().getAbsolutePath());
-            setupGameSurface();
-        } catch(Throwable error) {
-            Toast.makeText(this,"OpenLara could not load: "+error.getMessage(),Toast.LENGTH_LONG).show();
-            finish();
-        }
-    }
-
     private Button overlayButton(String title) {
         Button b=new Button(this);
         b.setText(title);
@@ -160,7 +152,6 @@ public final class GameActivity extends Activity {
                 paths.add("DATA/"+level[1]);
             }
         }
-
         File psxGym=new File(content,"PSXDATA/GYM.PSX");
         if(labels.isEmpty()&&psxGym.isFile()) {
             labels.add("Lara's Home / Training (PS1)");
@@ -170,11 +161,9 @@ public final class GameActivity extends Activity {
             Toast.makeText(this,"No playable TR1 levels were found. Import game DATA first.",Toast.LENGTH_LONG).show();
             return;
         }
-
-        String[] choices=labels.toArray(new String[0]);
         new AlertDialog.Builder(this)
             .setTitle("Choose Tomb Raider 1 level")
-            .setItems(choices,(dialog,which)->loadLevel(paths.get(which),labels.get(which)))
+            .setItems(labels.toArray(new String[0]),(dialog,which)->loadLevel(paths.get(which),labels.get(which)))
             .setNegativeButton("Cancel",null)
             .show();
     }
@@ -189,15 +178,11 @@ public final class GameActivity extends Activity {
         levelHint.setText("Loading • "+title);
         surface.queueEvent(()->{
             renderer.loadLevel(path);
-            runOnUiThread(()->{
-                if(levelHint!=null)levelHint.setText("OpenLara • "+title);
-            });
+            runOnUiThread(()->{if(levelHint!=null)levelHint.setText("OpenLara • "+title);});
         });
     }
 
     private void returnToEditor() {
-        // Release the native engine while the GL thread/context is still alive,
-        // then reveal the existing editor Activity and its open tabs.
         if(closing)return;
         closing=true;
         if(surface!=null&&renderer!=null) {
@@ -205,19 +190,15 @@ public final class GameActivity extends Activity {
                 renderer.onDestroy();
                 runOnUiThread(this::finish);
             });
-        } else {
-            finish();
-        }
+        } else finish();
     }
 
     private boolean hasTR1Data(File dir) {
-        File[] requiredStartFiles={
+        File[] files={
             new File(dir,"DATA/GYM.PHD"),new File(dir,"GYM.PHD"),
             new File(dir,"PSXDATA/GYM.PSX"),new File(dir,"DATA/GYM.SAT")
         };
-        for(File file:requiredStartFiles) {
-            if(file.isFile()&&file.length()>0)return true;
-        }
+        for(File file:files)if(file.isFile()&&file.length()>0)return true;
         return false;
     }
 
@@ -229,22 +210,17 @@ public final class GameActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    @Override public void onBackPressed() {
-        returnToEditor();
-    }
-
+    @Override public void onBackPressed() { returnToEditor(); }
     @Override protected void onPause() {
         if(surface!=null)surface.onPause();
         if(renderer!=null)renderer.onPause();
         super.onPause();
     }
-
     @Override protected void onResume() {
         super.onResume();
         if(surface!=null)surface.onResume();
         if(renderer!=null)renderer.onResume();
     }
-
     @Override protected void onDestroy() {
         if(!closing&&surface!=null&&renderer!=null)surface.queueEvent(()->renderer.onDestroy());
         super.onDestroy();
