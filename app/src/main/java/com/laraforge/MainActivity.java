@@ -26,7 +26,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43, EXPORT_REQUEST = 44;
+    private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43, EXPORT_REQUEST = 44, TOOLCHAIN_REQUEST = 45;
     private static final long MAX_EDITOR_BYTES = 8L * 1024L * 1024L;
     private static final String PREFS = "laraforge_preferences";
     private static final String PREF_DATA_URI = "remembered_data_uri";
@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(bg); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(8,4,8,4); top.setBackgroundColor(panel);
         TextView brand=label("LaraForge",19,true); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        Button build=smallButton("APPLY"), run=smallButton("RUN");
+        Button build=smallButton("BUILD"), run=smallButton("RUN");
         top.addView(build); top.addView(run); root.addView(top);
 
         HorizontalScrollView toolScroll=new HorizontalScrollView(this);
@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
         addTool(tools,"RENAME",v->renameCurrent());
         addTool(tools,"DEL",v->deleteCurrent());
         addTool(tools,"DATA",v->pickGameData());
-        addTool(tools,"GITHUB",v->showGitHubTokenDialog());
+        addTool(tools,"TOOLCHAIN",v->showToolchainDialog());
         addTool(tools,"↻",v->refreshTabs());
         toolScroll.addView(tools);
         root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(42)));
@@ -545,7 +545,11 @@ public class MainActivity extends Activity {
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         try {
-            if(requestCode==EXPORT_REQUEST) {
+            if(requestCode==TOOLCHAIN_REQUEST) {
+            importLocalToolchain(uri);
+            return;
+        }
+        if(requestCode==EXPORT_REQUEST) {
                 exportSourceTreeTo(uri);
                 return;
             }
@@ -779,97 +783,109 @@ public class MainActivity extends Activity {
 
     private void buildProject() {
         if(dirty&&!saveCurrent())return;
-        java.util.Set<String> changes=getSourceChanges();
-        if(changes.isEmpty()) {
-            toast("Save a C/C++ source change first.");
+        if(!LocalToolchainManager.isReady(this)) {
+            new AlertDialog.Builder(this).setTitle("Local compiler is not installed")
+                .setMessage("Import an Android-native Clang + NDK sysroot ZIP once. After that BUILD works completely offline on this phone.")
+                .setPositiveButton("IMPORT TOOLCHAIN",(d,w)->pickLocalToolchain())
+                .setNegativeButton("Cancel",null).show();
             return;
         }
-        String token=null;
-        try { token=GitHubTokenStore.read(this); }
-        catch(Exception e) {
-            log("Secure GitHub token could not be read: "+e.getMessage());
-        }
-        if(token==null||token.isEmpty()) {
-            showGitHubTokenDialog();
-            return;
-        }
-        confirmNativeBuild(token,changes);
-    }
-
-    private void showGitHubTokenDialog() {
-        LinearLayout box=new LinearLayout(this);
-        box.setOrientation(1);
-        box.setPadding(dp(12),dp(6),dp(12),0);
-        TextView help=label("Create a fine-grained GitHub token for khalilxmodz-stack/LaraForge. Grant Contents: Read and write, and Actions: Read. The token is encrypted with Android Keystore on this phone.",12,false);
-        box.addView(help);
-        EditText input=new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("github_pat_…");
-        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(input);
-        new AlertDialog.Builder(this).setTitle("Connect GitHub for NDK builds")
-            .setView(box)
-            .setPositiveButton("Verify and save",(d,w)->{
-                String value=input.getText().toString().trim();
-                if(value.isEmpty()){toast("Enter your GitHub token.");return;}
-                verifyAndSaveGitHubToken(value);
-            })
-            .setNeutralButton("Token settings",(d,w)->{
-                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new"))); }
-                catch(Exception e){toast("Open GitHub settings in your browser.");}
-            })
+        new AlertDialog.Builder(this).setTitle("BUILD LOCALLY • Android Clang")
+            .setMessage("Compile the saved OpenLara C/C++ engine sources on this phone, link a new libgame.so, and install it locally. No source upload, GitHub token or internet connection is used.")
+            .setPositiveButton("Build engine",(d,w)->startLocalNativeBuild())
             .setNegativeButton("Cancel",null).show();
     }
 
-    private void verifyAndSaveGitHubToken(String token) {
-        log("Verifying GitHub token and repository access…");
-        new Thread(()->{
-            try {
-                GitHubNativeBuilder.validate(token);
-                GitHubTokenStore.save(this,token);
-                runOnUiThread(()->{
-                    log("GitHub connected securely.");
-                    toast("GitHub connected.");
-                    confirmNativeBuild(token,getSourceChanges());
-                });
-            } catch(Exception e) {
-                runOnUiThread(()->{
-                    log("GitHub connection failed: "+e.getMessage());
-                    toast("Token verification failed: "+e.getMessage());
-                    showGitHubTokenDialog();
-                });
-            }
-        },"LaraForge-GitHub-auth").start();
-    }
-
-    private void confirmNativeBuild(String token,java.util.Set<String> changes) {
-        String message=sourceChangesSummary()
-            +"\nThe app will upload this source overlay to your LaraForge repository. GitHub Actions will compile OpenLara with Android NDK for ARM64 and ARM32, then this app will download and install the matching libgame.so.";
-        new AlertDialog.Builder(this).setTitle("BUILD & APPLY • Android NDK")
-            .setMessage(message)
-            .setPositiveButton("Build native engine",(d,w)->startNativeBuild(token,changes))
-            .setNegativeButton("Cancel",null).show();
-    }
-
-    private void startNativeBuild(String token,java.util.Set<String> changes) {
-        log("Preparing Android NDK build…");
-        GitHubNativeBuilder.start(this,sourceRoot,changes,token,new GitHubNativeBuilder.Listener() {
+    private void startLocalNativeBuild() {
+        log("Starting local Android C/C++ build…");
+        LocalNativeBuilder.start(this,sourceRoot,new LocalNativeBuilder.Listener() {
             @Override public void progress(String message) {
                 runOnUiThread(()->log(message));
             }
-            @Override public void success(String commit,File library,String abi) {
+            @Override public void success(File library,String abi) {
                 runOnUiThread(()->{
-                    log("Native library installed • "+abi+" • "+library.length()+" bytes • "+commit.substring(0,10));
-                    new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Native engine built and installed")
-                        .setMessage("The Android NDK build succeeded. A new libgame.so has been installed in LaraForge's private files for "+abi+".\n\nFully close and reopen LaraForge so Android loads the new native library, then press RUN. The original APK and game data are kept.")
+                    log("Local NDK build succeeded • "+abi+" • "+formatBytes(library.length()));
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Native engine built locally")
+                        .setMessage("Clang compiled the edited OpenLara sources on this phone. The new libgame.so is installed for "+abi+".\n\nFully close LaraForge and open it again, then press RUN to load the new engine. No GitHub connection was used.")
                         .setPositiveButton("OK",null).show();
                 });
             }
             @Override public void failure(String message) {
                 runOnUiThread(()->{
-                    log("Native build failed: "+message);
-                    new AlertDialog.Builder(MainActivity.this).setTitle("Native build failed")
+                    log("Local native build failed: "+message);
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Local build failed")
+                        .setMessage(message).setPositiveButton("OK",null).show();
+                });
+            }
+        });
+    }
+
+    private void showToolchainDialog() {
+        String status=LocalToolchainManager.status(this);
+        String[] actions={"Import toolchain ZIP","Test local compiler","Remove local toolchain"};
+        new AlertDialog.Builder(this).setTitle("ON-DEVICE NDK TOOLCHAIN")
+            .setMessage(status+"\n\nThe toolchain is stored inside LaraForge's private files. BUILD never downloads or uploads source code.")
+            .setItems(actions,(dialog,which)->{
+                if(which==0)pickLocalToolchain();
+                else if(which==1)validateLocalToolchain();
+                else new AlertDialog.Builder(this).setTitle("Remove local toolchain?")
+                    .setMessage("This removes the imported compiler and sysroot from LaraForge. Your source files, game DATA and installed game engine are kept.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Remove",(d,w)->{
+                        LocalToolchainManager.remove(this);
+                        log("Local toolchain removed. Source and game DATA were kept.");
+                        toast("Toolchain removed.");
+                    }).show();
+            }).setNegativeButton("Close",null).show();
+    }
+
+    private void pickLocalToolchain() {
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent,TOOLCHAIN_REQUEST);
+    }
+
+    private void importLocalToolchain(Uri uri) {
+        log("Importing local compiler and Android sysroot…");
+        LocalToolchainManager.importZip(this,uri,new LocalToolchainManager.Listener() {
+            @Override public void progress(String message) {
+                runOnUiThread(()->log(message));
+            }
+            @Override public void complete(String message) {
+                runOnUiThread(()->{
+                    log(message);
+                    toast("Local compiler installed.");
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Toolchain ready")
+                        .setMessage(message+"\n\nYou can now edit C/C++ files, press SAVE, then BUILD. The app can compile and run without internet.")
+                        .setPositiveButton("OK",null).show();
+                });
+            }
+            @Override public void failure(String message) {
+                runOnUiThread(()->{
+                    log("Toolchain import failed: "+message);
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Toolchain import failed")
+                        .setMessage(message).setPositiveButton("OK",null).show();
+                });
+            }
+        });
+    }
+
+    private void validateLocalToolchain() {
+        log("Testing local Clang compiler…");
+        LocalToolchainManager.validateAsync(this,new LocalToolchainManager.Listener() {
+            @Override public void progress(String message) { runOnUiThread(()->log(message)); }
+            @Override public void complete(String message) {
+                runOnUiThread(()->{
+                    log(message);
+                    toast("Compiler test passed.");
+                });
+            }
+            @Override public void failure(String message) {
+                runOnUiThread(()->{
+                    log("Compiler test failed: "+message);
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Compiler test failed")
                         .setMessage(message).setPositiveButton("OK",null).show();
                 });
             }
