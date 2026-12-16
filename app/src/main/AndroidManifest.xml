@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <application android:allowBackup="false" android:label="LaraForge" android:theme="@android:style/Theme.Material.NoActionBar">
+    <application android:allowBackup="false" android:label="LaraForge" android:icon="@drawable/laraforge_icon" android:roundIcon="@drawable/laraforge_icon" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".GameActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:screenOrientation="landscape" android:exported="false" />
         <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
