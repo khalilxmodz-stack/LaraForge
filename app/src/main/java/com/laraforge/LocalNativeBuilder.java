@@ -87,7 +87,7 @@ final class LocalNativeBuilder {
         List<String> cmd=new ArrayList<>();cmd.add(executable.getAbsolutePath());cmd.addAll(args);
         ProcessBuilder pb=new ProcessBuilder(cmd).directory(wd).redirectErrorStream(true);
         pb.environment().putAll(LocalToolchainManager.environment(c));
-        Process p;
+        java.lang.Process p;
         try{p=pb.start();}
         catch(Exception e){throw new IOException("Cannot start on-device Clang. This developer build must target Android API 28 and use a matching Android compiler.\n"+e,e);}
         StringBuilder tail=new StringBuilder();
@@ -109,7 +109,7 @@ final class LocalNativeBuilder {
             "    const bool hasPsxGym = Stream::existsContent(\"PSXDATA/GYM.PSX\");",
             "    const bool hasSaturnGym = Stream::existsContent(\"DATA/GYM.SAT\");",
             "    if (hasPcGym) {",
-            "        const char* gymFile = Stream::existsContent(\"DATA/GYM.PHD\") ? \"GYM.PHD\" : \"GYM.PHD\";",
+            "        const char* gymFile = Stream::existsContent(\"DATA/GYM.PHD\") ? \"DATA/GYM.PHD\" : \"GYM.PHD\";",
             "        if (Stream::existsContent(\"DATA/TITLE.PHD\") || Stream::existsContent(\"TITLE.PHD\")) Game::init();",
             "        else Game::init(gymFile);",
             "    } else if (hasPsxGym) {",
