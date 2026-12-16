@@ -2,14 +2,15 @@
 
 LaraForge is an Android C/C++ learning workspace built around the original OpenLara engine.
 
-## Version 0.4.0
+## Version 0.5.0
 
 - OpenLara source is pinned as a Git submodule.
 - CMake + Android NDK builds native `libgame.so` for `arm64-v8a` and `armeabi-v7a`.
 - The APK packages the OpenLara C/C++ source files from `OpenLara/src` as editable starter files.
 - On first launch, the source tree is extracted to app-private `files/OpenLaraSource`. Edits persist across launches.
 - The editor has a recursive source explorer, compact toolbar controls, syntax highlighting, and multi-file tabs with close buttons.
-- The **DATA** button imports game data through Android's folder picker.
+- **OPEN** lets you pick an external C/C++/shader file and opens a writable copy in the workspace; files inside the source tree can still be opened directly.
+- **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or a ZIP archive, including the `Tomb-Raider-1` folder from the linked map/levels repository.
 - **RUN** launches the native engine in an in-app OpenGL ES 3.0 surface.
 - No Termux dependency.
 
@@ -25,9 +26,9 @@ Gradle packages source files from the pinned OpenLara submodule into the APK and
 
 ## Importing game data
 
-Use **DATA** in LaraForge and select the folder containing the original Tomb Raider 1 PC `DATA` folder (or select the `DATA` folder itself). LaraForge copies the files into its app-specific OpenLara content directory.
+Use **DATA → Choose folder** and select the extracted `Tomb-Raider-1` directory, or choose the downloaded ZIP from [andrewsyc's Tomb Raider levels repository](https://github.com/andrewsyc/Tomb-Raider-1-2-3-4-5-Map-viewer-and-levels). LaraForge copies PC `.PHD` level files into its app-specific `OpenLara/DATA` directory. Numbered files such as `01-Caves.PHD` are also mapped to OpenLara's `LEVEL1.PHD` naming convention while the original filename is preserved.
 
-For the first test, use the original 1996 PC/DOS Tomb Raider 1 data from a copy you own. The key level file is `DATA/GYM.PHD` (or `GYM.PHD` if you selected the DATA folder itself). Do not use Tomb Raider I–III Remastered data; it is not the original data layout expected by this engine path.
+The linked repository contains extracted level data and is not a complete retail game installation; LaraForge does not bundle or download those copyrighted assets. Import only files you are legally entitled to use. For a complete first run, a compatible original Tomb Raider 1 PC/DOS data set is preferable. Do not use Tomb Raider I–III Remastered data; it is not the original data layout expected by this engine path.
 
 OpenLara recognizes original PS1 data such as `PSXDATA/GYM.PSX` too, but the simplest first test is the original PC/DOS TR1 `.PHD` files. See https://docs.libretro.com/library/openlara/ for supported extensions and folder layout.
 
