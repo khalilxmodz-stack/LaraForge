@@ -35,7 +35,7 @@ OpenLara recognizes original PS1 data such as `PSXDATA/GYM.PSX` too, but the sim
 
 ## Native C/C++ build and apply
 
-The app does not run the Linux-hosted Android NDK compiler on the phone. Instead, **APPLY** uses GitHub Actions as the build runner and the repository's pinned Android NDK/CMake toolchain. Only the saved C/C++ and header files in the change list are uploaded, as `runtime_overrides/source-overrides.zip`, together with a deletion manifest. The workflow overlays those files onto the pinned OpenLara submodule before Gradle/CMake compiles `libgame.so` for both supported Android ABIs.
+The app does not run the Linux-hosted Android NDK compiler on the phone. Instead, **APPLY** uses GitHub Actions as the build runner and the repository's pinned Android NDK/CMake toolchain. Only the saved C/C++ and header files in the change list are uploaded, as `runtime_overrides/source-package.zip`, together with a deletion manifest. The workflow overlays those files onto the pinned OpenLara submodule before Gradle/CMake compiles `libgame.so` for both supported Android ABIs.
 
 ### One-time GitHub connection
 
