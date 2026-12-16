@@ -2,14 +2,14 @@
 
 LaraForge is an Android C/C++ learning workspace built around the original OpenLara engine.
 
-## Version 0.6.0
+## Version 0.7.0
 
 - OpenLara source is pinned as a Git submodule.
 - CMake + Android NDK builds native `libgame.so` for `arm64-v8a` and `armeabi-v7a`.
-- The APK packages the OpenLara C/C++ source files from `OpenLara/src` as editable starter files.
-- On first launch, the source tree is extracted to app-private `files/OpenLaraSource`. Edits persist across launches.
-- The editor starts with a full-width code pane and a **FILES** button. The source explorer navigates one folder at a time, opens real files, and supports C/C++ tabs with syntax highlighting.
-- **OPEN** imports an external C/C++/shader file as a writable workspace copy. **EXPORT** creates a ZIP of the editable source tree.
+- The APK packages the OpenLara engine source from `OpenLara/src`, including C/C++, headers, assembly, shaders, and native build files, as editable assets.
+- On launch, the packaged source is installed into app-private `files/OpenLaraSource`. The installer distinguishes files from folders correctly, repairs the earlier empty-folder extraction bug, and moves those legacy placeholders to a hidden backup folder rather than losing them.
+- The editor starts with a full-width code pane and a **FILES** button. The source explorer navigates one folder at a time; tapping a source file opens its actual contents in the editor. The app reports the installed source-file count and size.
+- **OPEN** imports an external C/C++/shader file as a writable workspace copy. **EXPORT** creates a ZIP of the editable source tree. Saved edits, renames, and deletions are recorded in the **BUILD & APPLY** change list.
 - **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or ZIP archive, including the `Tomb-Raider-1` folder from the linked map/levels repository. The importer preserves the original filenames and creates the exact OpenLara aliases (`GYM`, `LEVEL1`, `LEVEL2`, `LEVEL3A`…`LEVEL10C`).
 - **RUN** launches the native engine in an in-app OpenGL ES 3.0 surface. The game screen has **LEVELS** to switch between imported stages and **EDITOR** to return to the open editor session. When `TITLE.PHD` is absent, the Android bootstrap can start directly in `GYM.PHD`.
 - No Termux dependency.
@@ -34,7 +34,7 @@ OpenLara recognizes original PS1 data such as `PSXDATA/GYM.PSX` too, but the sim
 
 ## Important source-editing behavior
 
-The editor opens a writable copy of the OpenLara source tree extracted from the APK. C, C++, header, inline, Objective-C, and shader source files are supported in tabs, up to 8 MB per file. **SAVE** preserves edits in the app's private source workspace; **EXPORT** packages that workspace as a ZIP. Saving C/C++ text does not hot-recompile the native `libgame.so` already installed on the phone. Native source changes only become part of gameplay after the exported/updated source is rebuilt with the Android NDK and the rebuilt APK is installed. On-device NDK compilation is not implemented.
+The editor opens a writable copy of the OpenLara source tree extracted from the APK. C, C++, header, inline, Objective-C, and shader source files are supported in tabs, up to 8 MB per file. **SAVE** preserves edits in the app's private source workspace; **EXPORT** packages that workspace as a ZIP. Saving C/C++ text updates the editable workspace and records the changed source paths, but does not hot-recompile the native `libgame.so` already loaded by the game. The next stage for applying arbitrary C/C++ edits is a native rebuild pipeline that compiles this saved workspace with the Android NDK and installs the rebuilt APK. The current Android app does not yet contain an on-device C++ compiler; **BUILD & APPLY** shows the pending changes and exports the source workspace for that native build.
 
 ## Licensing
 
