@@ -1,8 +1,13 @@
 package com.laraforge;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.text.InputType;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -14,6 +19,9 @@ import java.util.Arrays;
 import java.util.Comparator;
 
 public class MainActivity extends Activity {
+    private static final int STORAGE_REQUEST = 41;
+    private static final String TERMUX_PACKAGE = "com.termux";
+    private static final String PROJECT_PATH = "/storage/emulated/0/LaraForgeWorkspace";
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File workspace, selectedFile;
     private LinearLayout fileList;
@@ -23,16 +31,42 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        workspace=new File(getFilesDir(),"workspace");
-        if(!workspace.exists()) workspace.mkdirs();
-        seedWorkspace(); buildUi(); refreshFiles(); openFile(new File(workspace,"main.cpp"));
+        workspace=new File(Environment.getExternalStorageDirectory(),"LaraForgeWorkspace");
+        buildUi();
+        if(hasStoragePermission()) initializeWorkspace();
+        else requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},STORAGE_REQUEST);
     }
+
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(requestCode,permissions,results);
+        if(requestCode==STORAGE_REQUEST) {
+            if(hasStoragePermission()) initializeWorkspace();
+            else log("Storage permission is required for sharing project files with the on-device Termux/Clang toolchain.");
+        }
+    }
+
+    private boolean hasStoragePermission() {
+        return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void initializeWorkspace() {
+        if(!workspace.exists()) workspace.mkdirs();
+        seedWorkspace();
+        refreshFiles();
+        File first=new File(workspace,"main.cpp");
+        if(first.exists()) openFile(first);
+        log("Workspace: "+workspace.getAbsolutePath()+"\nC++ editor ready. Termux + Clang can build this shared folder.");
+    }
+
     private void seedWorkspace() {
         File f=new File(workspace,"main.cpp");
         if(!f.exists()) write(f,"#include <iostream>\n\nint main() {\n    std::cout << \"Hello from LaraForge!\" << std::endl;\n    return 0;\n}\n");
         File readme=new File(workspace,"README.txt");
-        if(!readme.exists()) write(readme,"Your editable C/C++ workspace. Add source files and experiment here.\n");
+        if(!readme.exists()) write(readme,"LaraForge shared C++ workspace.\nBuild with: bash build.sh\n");
+        File script=new File(workspace,"build.sh");
+        if(!script.exists()) write(script,"#!/data/data/com.termux/files/usr/bin/bash\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\nmkdir -p build\nshopt -s nullglob\nsources=( *.cpp )\nif (( ${#sources[@]} == 0 )); then echo 'No .cpp source files found in project root.'; exit 2; fi\necho \"Compiling ${#sources[@]} C++ source file(s)...\"\nclang++ -std=c++17 -O2 -Wall -Wextra \"${sources[@]}\" -o build/LaraForgeApp\necho 'BUILD SUCCEEDED: build/LaraForgeApp'\n");
     }
+
     private void buildUi() {
         LinearLayout root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(bg); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(12,8,12,8); top.setBackgroundColor(panel);
@@ -55,16 +89,18 @@ public class MainActivity extends Activity {
         editor.setHint("Open a source file…"); editor.setTextSize(13); editor.setTypeface(Typeface.MONOSPACE); editor.setPadding(10,10,10,10);
         editor.setBackgroundColor(Color.rgb(18,20,25)); editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         editPane.addView(editor,new LinearLayout.LayoutParams(-1,0,1)); body.addView(editPane,new LinearLayout.LayoutParams(0,-1,1));
+        CppSyntaxHighlighter.attach(editor);
         editor.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
             public void onTextChanged(CharSequence s,int st,int before,int count){dirty=true;}
             public void afterTextChanged(android.text.Editable e){}
         });
-        TextView outHead=label("OUTPUT",11,true); outHead.setPadding(10,6,10,2); root.addView(outHead);
-        console=label("Workspace ready. Select a file to edit.",11,false); console.setTypeface(Typeface.MONOSPACE); console.setPadding(10,8,10,10); console.setBackgroundColor(Color.rgb(15,17,21)); root.addView(console);
+        TextView outHead=label("BUILD / OUTPUT",11,true); outHead.setPadding(10,6,10,2); root.addView(outHead);
+        console=label("Waiting for workspace permission…",11,false); console.setTypeface(Typeface.MONOSPACE); console.setPadding(10,8,10,10); console.setBackgroundColor(Color.rgb(15,17,21)); root.addView(console);
         build.setOnClickListener(v->buildProject()); run.setOnClickListener(v->runProject());
     }
-    private void refreshFiles(){fileList.removeAllViews();addFiles(workspace,"");}
+
+    private void refreshFiles(){if(fileList==null)return;fileList.removeAllViews();addFiles(workspace,"");}
     private void addFiles(File dir,String prefix){
         File[] entries=dir.listFiles(); if(entries==null)return;
         Arrays.sort(entries,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
@@ -89,13 +125,42 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Delete "+selectedFile.getName()+"?").setMessage("This permanently removes the file from the workspace.")
         .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{File old=selectedFile;selectedFile=null;dirty=false;if(old.delete()){editor.setText("");fileTitle.setText("No file open");refreshFiles();log("Deleted "+old.getName());}else{selectedFile=old;toast("Delete failed.");}}).show();
     }
-    private void buildProject(){saveCurrent();File clang=new File(getFilesDir(),"toolchain/bin/clang++");if(!clang.exists()){log("BUILD NOT READY\nThe editor foundation is working. On-device Clang toolchain integration is the next milestone. No game binary was produced.");return;}log("Compiler found. Build backend integration is pending.");}
-    private void runProject(){log("RUN is not connected yet. It will launch the rebuilt OpenLara runtime after native build integration.");}
+
+    private void buildProject(){saveCurrent();launchTermux("cd '"+PROJECT_PATH+"' && bash build.sh","Build LaraForge C++ project");}
+    private void runProject(){launchTermux("cd '"+PROJECT_PATH+"' && ./build/LaraForgeApp","Run LaraForge C++ program");}
+
+    private void launchTermux(String command,String label) {
+        if(!hasStoragePermission()){requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},STORAGE_REQUEST);return;}
+        try {
+            getPackageManager().getPackageInfo(TERMUX_PACKAGE,0);
+        } catch(PackageManager.NameNotFoundException e) {
+            new AlertDialog.Builder(this).setTitle("Termux is required")
+                .setMessage("LaraForge uses Termux's on-device Clang toolchain. Install Termux, open it once, run: termux-setup-storage, then install Clang with: pkg install clang. In Termux, enable allow-external-apps=true in ~/.termux/termux.properties. Also grant LaraForge the 'Run commands in Termux environment' permission in Android app settings.")
+                .setPositiveButton("Get Termux",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/"))))
+                .setNegativeButton("Cancel",null).show();
+            return;
+        }
+        try {
+            Intent intent=new Intent("com.termux.RUN_COMMAND");
+            intent.setClassName(TERMUX_PACKAGE,"com.termux.app.RunCommandService");
+            intent.putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/bash");
+            intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",new String[]{"-lc",command});
+            intent.putExtra("com.termux.RUN_COMMAND_WORKDIR",PROJECT_PATH);
+            intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND",false);
+            intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION","0");
+            intent.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL",label);
+            startService(intent);
+            log(label+" sent to Termux. Build/run output appears in the Termux session.");
+        } catch(Exception e) {
+            log("Could not start Termux command: "+e.getMessage()+"\nCheck Termux external-app settings and LaraForge's Run commands permission.");
+        }
+    }
+
     private interface NameAction{void accept(String s);}
     private void ask(String title,String value,NameAction action){EditText input=new EditText(this);input.setSingleLine(true);input.setText(value);new AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("OK",(d,w)->action.accept(input.getText().toString().trim())).show();}
     private boolean safe(String s){if(s.isEmpty()||s.contains("/")||s.contains("\\")||s.equals(".")||s.equals("..")){toast("Use a simple file name.");return false;}return true;}
     private boolean write(File f,String value){try{File p=f.getParentFile();if(p!=null&&!p.exists())p.mkdirs();try(FileOutputStream out=new FileOutputStream(f)){out.write(value.getBytes(StandardCharsets.UTF_8));}return true;}catch(Exception e){toast("Write failed: "+e.getMessage());return false;}}
-    private void log(String s){console.setText(s);} private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    private void log(String s){if(console!=null)console.setText(s);} private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private TextView label(String s,int size,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(ink);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private Button button(String s){Button b=new Button(this);b.setText(s);b.setTextSize(10);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent));return b;}
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
