@@ -176,6 +176,10 @@ final class LocalToolchainManager {
             if(!new File(r,p).exists()) throw new IOException("Toolchain ZIP is missing "+p);
         if(find(new File(r,"usr/lib"),"libc++_shared.so")==null)
             throw new IOException("Toolchain ZIP is missing libc++_shared.so.");
+        for(String lib:new String[]{"libGLESv3.so","libOpenSLES.so","liblog.so","libandroid.so"}) {
+            if(find(new File(r,"usr/lib"),lib)==null)
+                throw new IOException("Toolchain ZIP is missing Android system library "+lib+".");
+        }
         File clang=new File(r,"usr/lib/clang");
         if(!clang.isDirectory()||clang.listFiles()==null||clang.listFiles().length==0)
             throw new IOException("Toolchain ZIP is missing usr/lib/clang resource headers.");
