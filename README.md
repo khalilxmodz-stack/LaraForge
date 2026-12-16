@@ -10,7 +10,7 @@ LaraForge is an Android C/C++ workspace built around the OpenLara engine.
 - **OPEN** imports an external source file as a writable workspace copy. **EXPORT** creates a ZIP of the editable source tree.
 - **TOOLCHAIN** imports Android-native Clang/LLD and an NDK-compatible sysroot from a local ZIP.
 - **BUILD** compiles the OpenLara Android entry point and its C/C++ support files on the phone, links `libgame.so`, verifies the ELF architecture and installs it locally.
-- **RUN** loads the locally-built `libgame.so` on the next app process start.
+- **RUN** detects saved C/C++ source changes and offers **BUILD & RUN** using the local compiler. With no pending source changes, it launches the currently installed engine.
 - The editor/build/run workflow has no GitHub token, cloud compiler, Termux runtime dependency or app internet permission.
 - **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or ZIP archive.
 
@@ -72,7 +72,7 @@ files/NativeBuild/<abi>/libgame_custom.so
 files/NativeBuild/<abi>/libc++_shared.so
 ```
 
-Fully close and reopen LaraForge after a successful BUILD, then press RUN so Android loads the newly-installed native library. The packaged engine remains available as a fallback if the custom library cannot load.
+When BUILD & RUN completes before the engine has been loaded in the current process, LaraForge launches the new engine immediately. If an older native library was already loaded, fully force-stop LaraForge and reopen it before pressing RUN; Android cannot unload and replace a native library inside an existing process. The packaged engine remains available as a fallback if the custom library cannot load.
 
 ## Game data
 
