@@ -771,7 +771,7 @@ public class MainActivity extends Activity {
                 break;
             }
             summary.append(path.startsWith("!")?"Deleted: ":"Modified: ")
-                .append(path.startsWith("!")?path.substring(1):path).append('\\n');
+                .append(path.startsWith("!")?path.substring(1):path).append('\n');
         }
         return summary.toString();
     }
