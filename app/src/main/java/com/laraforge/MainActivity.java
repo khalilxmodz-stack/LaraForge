@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(bg); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(8,4,8,4); top.setBackgroundColor(panel);
         TextView brand=label("LaraForge",19,true); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        Button build=smallButton("BUILD"), run=smallButton("RUN");
+        Button build=smallButton("APPLY"), run=smallButton("RUN");
         top.addView(build); top.addView(run); root.addView(top);
 
         HorizontalScrollView toolScroll=new HorizontalScrollView(this);
@@ -844,7 +844,7 @@ public class MainActivity extends Activity {
 
     private void confirmNativeBuild(String token,java.util.Set<String> changes) {
         String message=sourceChangesSummary()
-            +"\\nThe app will upload this source overlay to your LaraForge repository. GitHub Actions will compile OpenLara with Android NDK for ARM64 and ARM32, then this app will download and install the matching libgame.so.";
+            +"\nThe app will upload this source overlay to your LaraForge repository. GitHub Actions will compile OpenLara with Android NDK for ARM64 and ARM32, then this app will download and install the matching libgame.so.";
         new AlertDialog.Builder(this).setTitle("BUILD & APPLY • Android NDK")
             .setMessage(message)
             .setPositiveButton("Build native engine",(d,w)->startNativeBuild(token,changes))
