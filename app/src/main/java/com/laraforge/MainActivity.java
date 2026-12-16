@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
         File readme=new File(workspace,"README.txt");
         if(!readme.exists()) write(readme,"LaraForge shared C++ workspace.\nBuild with: bash build.sh\n");
         File script=new File(workspace,"build.sh");
-        if(!script.exists()) write(script,"#!/data/data/com.termux/files/usr/bin/bash\nset -euo pipefail\ncommand -v clang++ >/dev/null 2>&1 || { echo 'Clang is missing. Tap CLANG in LaraForge or run: pkg install clang'; exit 127; }\ncd \"$(dirname \"$0\")\"\nmkdir -p build\nshopt -s nullglob\nsources=( *.cpp )\nif (( ${#sources[@]} == 0 )); then echo 'No .cpp source files found in project root.'; exit 2; fi\necho \"Compiling ${#sources[@]} C++ source file(s)...\"\nclang++ -std=c++17 -O2 -Wall -Wextra \"${sources[@]}\" -o build/LaraForgeApp\necho 'BUILD SUCCEEDED: build/LaraForgeApp'\n");
+        if(!script.exists()) write(script,"#!/data/data/com.termux/files/usr/bin/bash\nset -euo pipefail\ncommand -v clang++ >/dev/null 2>&1 || { echo 'Clang is missing. Tap CLANG in LaraForge or run: pkg install clang'; exit 127; }\ncd \"$(dirname \"$0\")\"\nmkdir -p \"$HOME/.laraforge/build\"\nshopt -s nullglob\nsources=( *.cpp )\nif (( ${#sources[@]} == 0 )); then echo 'No .cpp source files found in project root.'; exit 2; fi\necho \"Compiling ${#sources[@]} C++ source file(s)...\"\nclang++ -std=c++17 -O2 -Wall -Wextra \"${sources[@]}\" -o \"$HOME/.laraforge/build/LaraForgeApp\"\necho 'BUILD SUCCEEDED: $HOME/.laraforge/build/LaraForgeApp'\n");
     }
 
     private void buildUi() {
@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
     private void installClang(){launchTermux("pkg update -y && pkg install -y clang","Install on-device Clang");}
 
     private void buildProject(){saveCurrent();launchTermux("cd '"+PROJECT_PATH+"' && bash build.sh","Build LaraForge C++ project");}
-    private void runProject(){launchTermux("cd '"+PROJECT_PATH+"' && ./build/LaraForgeApp","Run LaraForge C++ program");}
+    private void runProject(){launchTermux("\"$HOME/.laraforge/build/LaraForgeApp\"","Run LaraForge C++ program");}
 
     private void launchTermux(String command,String label) {
         if(!hasStoragePermission()){requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},STORAGE_REQUEST);return;}
