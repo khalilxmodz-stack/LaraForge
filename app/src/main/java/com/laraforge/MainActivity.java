@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
         addTool(tools,"RENAME",v->renameCurrent());
         addTool(tools,"DEL",v->deleteCurrent());
         addTool(tools,"DATA",v->pickGameData());
+        addTool(tools,"GITHUB",v->showGitHubTokenDialog());
         addTool(tools,"↻",v->refreshTabs());
         toolScroll.addView(tools);
         root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(42)));
@@ -778,10 +779,101 @@ public class MainActivity extends Activity {
 
     private void buildProject() {
         if(dirty&&!saveCurrent())return;
-        new AlertDialog.Builder(this).setTitle("BUILD & APPLY • native changes")
-            .setMessage(sourceChangesSummary()+"\nThe editor now saves real OpenLara source files. C/C++ changes are recorded here, but the running game uses a compiled libgame.so. To make arbitrary code edits affect gameplay, that library must be rebuilt with the Android NDK and installed as an updated APK. Export the workspace to continue with the native build.")
-            .setPositiveButton("Export source ZIP",(d,w)->exportSourceTree())
-            .setNegativeButton("Close",null).show();
+        java.util.Set<String> changes=getSourceChanges();
+        if(changes.isEmpty()) {
+            toast("Save a C/C++ source change first.");
+            return;
+        }
+        String token=null;
+        try { token=GitHubTokenStore.read(this); }
+        catch(Exception e) {
+            log("Secure GitHub token could not be read: "+e.getMessage());
+        }
+        if(token==null||token.isEmpty()) {
+            showGitHubTokenDialog();
+            return;
+        }
+        confirmNativeBuild(token,changes);
+    }
+
+    private void showGitHubTokenDialog() {
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(1);
+        box.setPadding(dp(12),dp(6),dp(12),0);
+        TextView help=label("Create a fine-grained GitHub token for khalilxmodz-stack/LaraForge. Grant Contents: Read and write, and Actions: Read. The token is encrypted with Android Keystore on this phone.",12,false);
+        box.addView(help);
+        EditText input=new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("github_pat_…");
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(input);
+        new AlertDialog.Builder(this).setTitle("Connect GitHub for NDK builds")
+            .setView(box)
+            .setPositiveButton("Verify and save",(d,w)->{
+                String value=input.getText().toString().trim();
+                if(value.isEmpty()){toast("Enter your GitHub token.");return;}
+                verifyAndSaveGitHubToken(value);
+            })
+            .setNeutralButton("Token settings",(d,w)->{
+                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new"))); }
+                catch(Exception e){toast("Open GitHub settings in your browser.");}
+            })
+            .setNegativeButton("Cancel",null).show();
+    }
+
+    private void verifyAndSaveGitHubToken(String token) {
+        log("Verifying GitHub token and repository access…");
+        new Thread(()->{
+            try {
+                GitHubNativeBuilder.validate(token);
+                GitHubTokenStore.save(this,token);
+                runOnUiThread(()->{
+                    log("GitHub connected securely.");
+                    toast("GitHub connected.");
+                    confirmNativeBuild(token,getSourceChanges());
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    log("GitHub connection failed: "+e.getMessage());
+                    toast("Token verification failed: "+e.getMessage());
+                    showGitHubTokenDialog();
+                });
+            }
+        },"LaraForge-GitHub-auth").start();
+    }
+
+    private void confirmNativeBuild(String token,java.util.Set<String> changes) {
+        String message=sourceChangesSummary()
+            +"\\nThe app will upload this source overlay to your LaraForge repository. GitHub Actions will compile OpenLara with Android NDK for ARM64 and ARM32, then this app will download and install the matching libgame.so.";
+        new AlertDialog.Builder(this).setTitle("BUILD & APPLY • Android NDK")
+            .setMessage(message)
+            .setPositiveButton("Build native engine",(d,w)->startNativeBuild(token,changes))
+            .setNegativeButton("Cancel",null).show();
+    }
+
+    private void startNativeBuild(String token,java.util.Set<String> changes) {
+        log("Preparing Android NDK build…");
+        GitHubNativeBuilder.start(this,sourceRoot,changes,token,new GitHubNativeBuilder.Listener() {
+            @Override public void progress(String message) {
+                runOnUiThread(()->log(message));
+            }
+            @Override public void success(String commit,File library,String abi) {
+                runOnUiThread(()->{
+                    log("Native library installed • "+abi+" • "+library.length()+" bytes • "+commit.substring(0,10));
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Native engine built and installed")
+                        .setMessage("The Android NDK build succeeded. A new libgame.so has been installed in LaraForge's private files for "+abi+".\\n\\nFully close and reopen LaraForge so Android loads the new native library, then press RUN. The original APK and game data are kept.")
+                        .setPositiveButton("OK",null).show();
+                });
+            }
+            @Override public void failure(String message) {
+                runOnUiThread(()->{
+                    log("Native build failed: "+message);
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Native build failed")
+                        .setMessage(message).setPositiveButton("OK",null).show();
+                });
+            }
+        });
     }
 
     private void exportSourceTree() {
