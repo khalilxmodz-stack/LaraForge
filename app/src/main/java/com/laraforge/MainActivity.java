@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
                 startActivityForResult(i,DATA_REQUEST);
             }).setNeutralButton("Choose ZIP",(d,w)->{
                 Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("application/zip");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivityForResult(i,ZIP_REQUEST);
             }).setNegativeButton("Cancel",null).show();
     }
