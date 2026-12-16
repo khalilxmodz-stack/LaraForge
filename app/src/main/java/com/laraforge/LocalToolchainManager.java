@@ -22,12 +22,12 @@ final class LocalToolchainManager {
     static String sysrootTriple() { return Process.is64Bit() ? "aarch64-linux-android" : "arm-linux-androideabi"; }
 
     static boolean isReady(Context c) {
-        File r=root(c);
-        return new File(r,"usr/bin/clang").isFile()
-            && new File(r,"usr/bin/clang++").isFile()
-            && new File(r,"usr/bin/ld.lld").isFile()
-            && new File(r,"usr/include").isDirectory()
-            && runtime(c)!=null;
+        try {
+            verifyLayout(root(c));
+            return true;
+        } catch(IOException missing) {
+            return false;
+        }
     }
 
     static String status(Context c) {
@@ -182,6 +182,14 @@ final class LocalToolchainManager {
         File runtime=find(new File(r,"usr/lib"),"libc++_shared.so");
         if(runtime==null) runtime=find(new File(r,"usr/"+sysrootTriple()+"/lib"),"libc++_shared.so");
         if(runtime==null) throw new IOException("Toolchain ZIP is missing libc++_shared.so.");
+        for(String header:new String[]{
+            "GLES3/gl3.h","GLES3/gl3ext.h","GLES2/gl2ext.h",
+            "EGL/egl.h","EGL/eglext.h","KHR/khrplatform.h"
+        }) {
+            if(!new File(r,"usr/include/"+header).isFile())
+                throw new IOException("Toolchain ZIP is missing Android graphics header usr/include/"+header
+                    +". Install mesa-dev in Termux and regenerate the toolchain ZIP.");
+        }
         File nativeLibraries=new File(r,"usr/"+sysrootTriple()+"/lib");
         for(String lib:new String[]{"libGLESv3.so","libOpenSLES.so","liblog.so","libandroid.so"}) {
             if(find(nativeLibraries,lib)==null)
