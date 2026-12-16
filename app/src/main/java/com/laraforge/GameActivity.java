@@ -280,10 +280,6 @@ public final class GameActivity extends Activity {
             case KeyEvent.KEYCODE_A:
             case KeyEvent.KEYCODE_S:
             case KeyEvent.KEYCODE_D:
-            case KeyEvent.KEYCODE_UP:
-            case KeyEvent.KEYCODE_DOWN:
-            case KeyEvent.KEYCODE_LEFT:
-            case KeyEvent.KEYCODE_RIGHT:
             case KeyEvent.KEYCODE_SPACE:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_SHIFT_LEFT:
