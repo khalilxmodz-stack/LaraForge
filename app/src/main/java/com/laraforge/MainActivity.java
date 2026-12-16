@@ -851,15 +851,28 @@ public class MainActivity extends Activity {
             toast("No saved import location. Choose a folder or ZIP once.");
             return;
         }
-        try {
-            importDataSource(Uri.parse(saved),kind);
-        } catch(Exception e) {
-            log("Saved source is unavailable: "+e.getMessage());
-            toast("Saved location could not be opened. Choose it again.");
-        }
+        importDataSourceAsync(Uri.parse(saved),kind);
     }
 
-    private void importDataSource(Uri uri,String kind) throws Exception {
+    private void importDataSourceAsync(Uri uri,String kind) {
+        log("Importing Tomb Raider game DATA in the background…");
+        FILE_IO.execute(()->{
+            try {
+                String message=importDataSource(uri,kind);
+                runOnUiThread(()->{
+                    log(message);
+                    toast(message.contains("ready to RUN")?"Levels imported and saved.":"Import finished; no playable .PHD level was found.");
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    log("Game DATA import failed: "+e.getMessage());
+                    toast("Import failed: "+e.getMessage());
+                });
+            }
+        });
+    }
+
+    private String importDataSource(Uri uri,String kind) throws Exception {
         File destination=gameDataDir();
         File dataDir=new File(destination,"DATA");
         if(!dataDir.exists()&&!dataDir.mkdirs())throw new IOException("Cannot create the game DATA folder");
@@ -874,8 +887,7 @@ public class MainActivity extends Activity {
             }
         }
         boolean found=ensureRunnableTR1Data(destination);
-        log("Imported "+count+" Tomb Raider level file(s). "+(found?"Saved and ready to RUN.":"No usable .PHD level was found."));
-        toast(found?"Levels imported and saved.":"No .PHD levels found in selection.");
+        return "Imported "+count+" Tomb Raider level file(s). "+(found?"Saved and ready to RUN.":"No usable .PHD level was found.");
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
@@ -883,33 +895,48 @@ public class MainActivity extends Activity {
         Uri uri=data.getData();
         try {
             if(requestCode==TOOLCHAIN_REQUEST) {
-            importLocalToolchain(uri);
-            return;
-        }
-        if(requestCode==EXPORT_REQUEST) {
-                exportSourceTreeTo(uri);
+                importLocalToolchain(uri);
+                return;
+            }
+            if(requestCode==EXPORT_REQUEST) {
+                exportSourceTreeAsync(uri);
                 return;
             }
             if(requestCode==SOURCE_REQUEST) {
                 String name=displayName(uri);
                 if(!isSourceFile(name)){toast("Choose a C/C++ or shader source file.");return;}
-                File imported=new File(sourceRoot,"Imported");imported.mkdirs();
+                if(dirty&&!saveCurrent())return;
+                File imported=new File(sourceRoot,"Imported");
                 File target=new File(imported,safeImportedName(name));
-                try(InputStream in=getContentResolver().openInputStream(uri)) {
-                    if(in==null)throw new IOException("Provider returned no stream");
-                    copyStream(in,target,MAX_EDITOR_BYTES);
-                }
-                openFile(target);log("Opened imported source: "+relative(target));
+                log("Copying external source file…");
+                FILE_IO.execute(()->{
+                    try(InputStream in=getContentResolver().openInputStream(uri)) {
+                        if(in==null)throw new IOException("Provider returned no stream");
+                        copyStream(in,target,MAX_EDITOR_BYTES);
+                        runOnUiThread(()->{
+                            openFile(target);
+                            log("Imported source: "+relative(target));
+                        });
+                    } catch(Exception e) {
+                        runOnUiThread(()->{
+                            log("Source import failed: "+e.getMessage());
+                            toast("Import failed: "+e.getMessage());
+                        });
+                    }
+                });
                 return;
             }
             if(requestCode==DATA_REQUEST) {
                 rememberDataSource(uri,"tree");
-                importDataSource(uri,"tree");
+                importDataSourceAsync(uri,"tree");
             } else if(requestCode==ZIP_REQUEST) {
                 rememberDataSource(uri,"zip");
-                importDataSource(uri,"zip");
-            } else return;
-        } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed: "+e.getMessage());}
+                importDataSourceAsync(uri,"zip");
+            }
+        } catch(Exception e) {
+            log("Import failed: "+e.getMessage());
+            toast("Import failed: "+e.getMessage());
+        }
     }
     private String documentDisplayName(Uri tree,String documentId) {
         try(Cursor cursor=getContentResolver().query(
@@ -1268,24 +1295,43 @@ public class MainActivity extends Activity {
         startActivityForResult(intent,EXPORT_REQUEST);
     }
 
-    private void exportSourceTreeTo(Uri destination) {
-        try(OutputStream raw=getContentResolver().openOutputStream(destination);
-            java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new BufferedOutputStream(raw))) {
-            if(raw==null)throw new IOException("Cannot create destination ZIP");
+    private void exportSourceTreeAsync(Uri destination) {
+        if(dirty&&!saveCurrent())return;
+        log("Exporting editable source tree in the background…");
+        FILE_IO.execute(()->{
+            try {
+                exportSourceTreeTo(destination);
+                runOnUiThread(()->{
+                    log("Source tree, change list and deleted-file manifest exported.");
+                    toast("Source ZIP exported.");
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{
+                    log("Source export failed: "+e.getMessage());
+                    toast("Export failed: "+e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void exportSourceTreeTo(Uri destination) throws Exception {
+        OutputStream raw=getContentResolver().openOutputStream(destination);
+        if(raw==null)throw new IOException("Cannot create destination ZIP");
+        try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new BufferedOutputStream(raw))) {
             zipSourceDirectory(zip,sourceRoot,sourceRoot);
             zip.putNextEntry(new ZipEntry("LaraForge-SourceChanges.txt"));
-            String manifest="LaraForge workspace source changes\n"
-                +"================================\n"
+            String manifest="LaraForge workspace source changes\\n"
+                +"================================\\n"
                 +sourceChangesSummary()
-                +"\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\n";
+                +"\\nNative C/C++ edits require an Android NDK rebuild before they affect gameplay.\\n";
             zip.write(manifest.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("LaraForge-Deleted-Files.txt"));
+            ArrayList<String> deleted=new ArrayList<>(deletedAssetPaths);
+            Collections.sort(deleted);
+            for(String path:deleted)zip.write((path+"\\n").getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
             zip.finish();
-            log("Source tree and change manifest exported. Rebuild with Android NDK to apply native C/C++ changes.");
-            toast("Source ZIP exported.");
-        } catch(Exception e) {
-            log("Source export failed: "+e.getMessage());
-            toast("Export failed: "+e.getMessage());
         }
     }
 
@@ -1294,6 +1340,7 @@ public class MainActivity extends Activity {
         if(children==null)return;
         Arrays.sort(children,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
         for(File child:children) {
+            if(child.getName().startsWith("."))continue;
             if(child.isDirectory()) {
                 zipSourceDirectory(zip,root,child);
             } else if(isExportableSourceFile(child.getName())) {
