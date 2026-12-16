@@ -4,6 +4,13 @@ plugins {
 
 def openLaraSourceDir = rootProject.file("OpenLara/src")
 def generatedOpenLaraAssets = layout.buildDirectory.dir("generated/openlaraAssets")
+def generatedLauncherResources = layout.buildDirectory.dir("generated/laraforgeLauncherRes")
+
+tasks.register("prepareLaraForgeLauncherIcon", Sync) {
+    from(rootProject.file("laraforge-icon.png"))
+    into(generatedLauncherResources.map { it.dir("drawable-nodpi") })
+    rename { "laraforge_icon.png" }
+}
 
 tasks.register("prepareOpenLaraSourceAssets", Sync) {
     from(openLaraSourceDir) {
@@ -41,6 +48,7 @@ android {
 
     sourceSets {
         main.assets.srcDir(generatedOpenLaraAssets)
+        main.res.srcDir(generatedLauncherResources)
     }
 
     externalNativeBuild {
@@ -55,4 +63,5 @@ android {
 
 tasks.named('preBuild').configure {
     dependsOn(tasks.named('prepareOpenLaraSourceAssets'))
+    dependsOn(tasks.named('prepareLaraForgeLauncherIcon'))
 }
