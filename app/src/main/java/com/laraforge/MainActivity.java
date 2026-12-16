@@ -1474,7 +1474,7 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel",null).show();
             } else {
                 new AlertDialog.Builder(this).setTitle("Build modified engine before RUN?")
-                    .setMessage(sourceChangesSummary()+"\\nLaraForge will compile the modified engine locally, without GitHub or internet, before launching it.")
+                    .setMessage(sourceChangesSummary()+"\nLaraForge will compile the modified engine locally, without GitHub or internet, before launching it.")
                     .setPositiveButton("BUILD & RUN",(d,w)->startLocalNativeBuild(true))
                     .setNegativeButton("Cancel",null).show();
             }
