@@ -763,7 +763,7 @@ public class MainActivity extends Activity {
         java.util.Set<String> changes=getSourceChanges();
         if(changes.isEmpty())return "No saved source edits are waiting for a native rebuild.";
         StringBuilder summary=new StringBuilder();
-        summary.append(changes.size()).append(" source change(s) saved:\\n");
+        summary.append(changes.size()).append(" source change(s) saved:\n");
         int shown=0;
         for(String path:changes) {
             if(shown++==8) {
@@ -779,7 +779,7 @@ public class MainActivity extends Activity {
     private void buildProject() {
         if(dirty&&!saveCurrent())return;
         new AlertDialog.Builder(this).setTitle("BUILD & APPLY • native changes")
-            .setMessage(sourceChangesSummary()+"\\nThe editor now saves real OpenLara source files. C/C++ changes are recorded here, but the running game uses a compiled libgame.so. To make arbitrary code edits affect gameplay, that library must be rebuilt with the Android NDK and installed as an updated APK. Export the workspace to continue with the native build.")
+            .setMessage(sourceChangesSummary()+"\nThe editor now saves real OpenLara source files. C/C++ changes are recorded here, but the running game uses a compiled libgame.so. To make arbitrary code edits affect gameplay, that library must be rebuilt with the Android NDK and installed as an updated APK. Export the workspace to continue with the native build.")
             .setPositiveButton("Export source ZIP",(d,w)->exportSourceTree())
             .setNegativeButton("Close",null).show();
     }
