@@ -43,14 +43,8 @@ jobs:
           unzip -l "$APK" | grep 'assets/openlara_source/game.h'
           unzip -l "$APK" | grep 'assets/openlara_source/gameflow.h'
           unzip -l "$APK" | grep 'assets/openlara_source/platform/android/app/src/main/cpp/main.cpp'
-          SOURCE_COUNT=$(unzip -Z1 "$APK" | grep -Ec '^assets/openlara_source/.*\.(h|hh|hpp|hxx|cpp|c|cc|cxx|inl|ipp|inc|glsl|vert|frag|hlsl|pica|s|asm|dsp)      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: LaraForge-OpenLara-source-editor-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
- || true)
-          echo "Packaged OpenLara source files: $SOURCE_COUNT"
+          SOURCE_COUNT=$(unzip -Z1 "$APK" | grep -c '^assets/openlara_source/' || true)
+          echo "Packaged OpenLara source assets: $SOURCE_COUNT"
           test "$SOURCE_COUNT" -gt 250
       - name: Upload APK
         uses: actions/upload-artifact@v4
