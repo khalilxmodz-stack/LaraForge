@@ -50,7 +50,8 @@ public class MainActivity extends Activity {
         return thread;
     });
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
-    private File sourceRoot, selectedFile, currentDirectory;
+    private File sourceRoot, currentDirectory;
+    private volatile File selectedFile;
     private LinearLayout tabStrip;
     private EditText editor;
     private TextView fileTitle, console;
@@ -451,7 +452,7 @@ public class MainActivity extends Activity {
         ArrayList<String> paths=new ArrayList<>(deletedAssetPaths);
         Collections.sort(paths);
         StringBuilder data=new StringBuilder();
-        for(String path:paths)data.append(path).append('\\n');
+        for(String path:paths)data.append(path).append('\n');
         try {
             atomicWrite(new File(sourceRoot,TOMBSTONE_FILE),data.toString().getBytes(StandardCharsets.UTF_8));
         } catch(IOException e) {
