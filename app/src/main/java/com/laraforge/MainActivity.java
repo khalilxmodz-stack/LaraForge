@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     private EditText editor;
     private TextView fileTitle, console;
     private final ArrayList<File> openFiles=new ArrayList<>();
-    private boolean dirty=false, loadingFile=false, sourceReady=false;
+    private boolean dirty=false, loadingFile=false, sourceReady=false, gameDataCheckRunning=false;
     private final Handler mainHandler=new Handler(Looper.getMainLooper());
     private final Object saveLock=new Object();
     private final Set<String> deletedAssetPaths=Collections.synchronizedSet(new HashSet<>());
@@ -1440,14 +1440,32 @@ public class MainActivity extends Activity {
             toast("OpenLara source workspace is still being prepared.");
             return;
         }
-        if(dirty&&!saveCurrent())return;
-        File data=gameDataDir();
-        if(!ensureRunnableTR1Data(data)) {
-            new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data is incomplete")
-                .setMessage("OpenLara needs a valid DATA/GYM.PHD file to identify Tomb Raider 1. Import the Tomb-Raider-1 folder or its ZIP; LaraForge maps the imported levels to the filenames expected by OpenLara.")
-                .setPositiveButton("Import DATA",(d,w)->pickGameData()).setNegativeButton("Cancel",null).show();
+        if(LocalNativeBuilder.isBuilding()) {
+            toast("Wait for the current native BUILD to finish before RUN.");
             return;
         }
+        if(dirty&&!saveCurrent())return;
+        if(gameDataCheckRunning)return;
+        gameDataCheckRunning=true;
+        log("Checking game DATA…");
+        FILE_IO.execute(()->{
+            boolean hasData=ensureRunnableTR1Data(gameDataDir());
+            runOnUiThread(()->{
+                gameDataCheckRunning=false;
+                if(isFinishing())return;
+                if(!hasData) {
+                    new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data is incomplete")
+                        .setMessage("OpenLara needs a valid DATA/GYM.PHD file to identify Tomb Raider 1. Import the Tomb-Raider-1 folder or its ZIP; LaraForge maps the imported levels to the filenames expected by OpenLara.")
+                        .setPositiveButton("Import DATA",(d,w)->pickGameData())
+                        .setNegativeButton("Cancel",null).show();
+                    return;
+                }
+                continueRunAfterDataCheck();
+            });
+        });
+    }
+
+    private void continueRunAfterDataCheck() {
         if(!getSourceChanges().isEmpty()) {
             if(!LocalToolchainManager.isReady(this)) {
                 new AlertDialog.Builder(this).setTitle("Local compiler required")
@@ -1456,7 +1474,7 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancel",null).show();
             } else {
                 new AlertDialog.Builder(this).setTitle("Build modified engine before RUN?")
-                    .setMessage(sourceChangesSummary()+"\nLaraForge will compile the modified engine locally, without GitHub or internet, before launching it.")
+                    .setMessage(sourceChangesSummary()+"\\nLaraForge will compile the modified engine locally, without GitHub or internet, before launching it.")
                     .setPositiveButton("BUILD & RUN",(d,w)->startLocalNativeBuild(true))
                     .setNegativeButton("Cancel",null).show();
             }
