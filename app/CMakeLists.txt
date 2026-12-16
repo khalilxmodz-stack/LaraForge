@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(LaraForgeOpenLara LANGUAGES C CXX)
 
-set(OPENLARA_ROOT "\${CMAKE_CURRENT_SOURCE_DIR}/../OpenLara/src")
+set(OPENLARA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../OpenLara/src")
 
 # The external level-viewer dataset contains playable TR1 levels but no TITLE.PHD.
 # OpenLara's default Android entry point always tries TITLE.PHD first. Patch only
 # the Android bootstrap so a valid GYM.PHD can be launched directly when needed.
-set(OPENLARA_ANDROID_MAIN "\${OPENLARA_ROOT}/platform/android/app/src/main/cpp/main.cpp")
-file(READ "\${OPENLARA_ANDROID_MAIN}" OPENLARA_ANDROID_MAIN_CONTENT)
+set(OPENLARA_ANDROID_MAIN "${OPENLARA_ROOT}/platform/android/app/src/main/cpp/main.cpp")
+file(READ "${OPENLARA_ANDROID_MAIN}" OPENLARA_ANDROID_MAIN_CONTENT)
 set(OPENLARA_DEFAULT_INIT "    Game::init();")
-string(FIND "\${OPENLARA_ANDROID_MAIN_CONTENT}" "\${OPENLARA_DEFAULT_INIT}" OPENLARA_INIT_POSITION)
+string(FIND "${OPENLARA_ANDROID_MAIN_CONTENT}" "${OPENLARA_DEFAULT_INIT}" OPENLARA_INIT_POSITION)
 if(OPENLARA_INIT_POSITION EQUAL -1)
     message(FATAL_ERROR "Could not locate OpenLara Android Game::init entry point")
 endif()
@@ -32,9 +32,9 @@ set(LARAFORGE_GAME_INIT [=[
         Game::init();
     }
 ]=])
-string(REPLACE "\${OPENLARA_DEFAULT_INIT}" "\${LARAFORGE_GAME_INIT}" OPENLARA_ANDROID_MAIN_CONTENT "\${OPENLARA_ANDROID_MAIN_CONTENT}")
-set(LARAFORGE_PATCHED_ANDROID_MAIN "\${CMAKE_CURRENT_BINARY_DIR}/laraforge_openlara_main.cpp")
-file(WRITE "\${LARAFORGE_PATCHED_ANDROID_MAIN}" "\${OPENLARA_ANDROID_MAIN_CONTENT}")
+string(REPLACE "${OPENLARA_DEFAULT_INIT}" "${LARAFORGE_GAME_INIT}" OPENLARA_ANDROID_MAIN_CONTENT "${OPENLARA_ANDROID_MAIN_CONTENT}")
+set(LARAFORGE_PATCHED_ANDROID_MAIN "${CMAKE_CURRENT_BINARY_DIR}/laraforge_openlara_main.cpp")
+file(WRITE "${LARAFORGE_PATCHED_ANDROID_MAIN}" "${OPENLARA_ANDROID_MAIN_CONTENT}")
 
 add_library(game SHARED
     "${LARAFORGE_PATCHED_ANDROID_MAIN}"
