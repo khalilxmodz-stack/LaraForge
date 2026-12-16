@@ -7,9 +7,15 @@ def generatedOpenLaraAssets = layout.buildDirectory.dir("generated/openlaraAsset
 
 tasks.register("prepareOpenLaraSourceAssets", Sync) {
     from(openLaraSourceDir) {
-        include '**/*.h', '**/*.hpp', '**/*.cpp', '**/*.c', '**/*.cc', '**/*.inl'
-        include '**/*.glsl', '**/*.vert', '**/*.frag', '**/*.inc'
-        include '**/*.json', '**/*.xml', '**/CMakeLists.txt'
+        // Package the editable engine source, headers, shaders and native build files.
+        include '**/*.h', '**/*.hh', '**/*.hpp', '**/*.hxx'
+        include '**/*.cpp', '**/*.c', '**/*.cc', '**/*.cxx', '**/*.m', '**/*.mm', '**/*.java'
+        include '**/*.inl', '**/*.ipp', '**/*.inc', '**/*.i'
+        include '**/*.glsl', '**/*.vert', '**/*.frag', '**/*.shader', '**/*.hlsl', '**/*.pica'
+        include '**/*.s', '**/*.asm', '**/*.dsp'
+        include '**/*.lua', '**/*.sh', '**/*.bat'
+        include '**/*.json', '**/*.xml', '**/*.txt', '**/*.properties', '**/*.gradle', '**/*.pro'
+        include '**/*.sln', '**/*.vcxproj', '**/*.filters', '**/CMakeLists.txt'
         into 'openlara_source'
     }
     from(rootProject.file("OpenLara/LICENSE")) {
@@ -27,8 +33,8 @@ android {
         applicationId 'com.laraforge'
         minSdk 23
         targetSdk 35
-        versionCode 6
-        versionName '0.6.0'
+        versionCode 7
+        versionName '0.7.0'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         externalNativeBuild { cmake { cppFlags '-std=c++11' } }
     }
