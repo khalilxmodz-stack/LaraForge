@@ -1,59 +1,85 @@
 # LaraForge
 
-LaraForge is an Android C/C++ learning workspace built around the original OpenLara engine.
+LaraForge is an Android C/C++ workspace built around the OpenLara engine.
 
-## Version 0.8.0
+## Version 0.9.0 — local native builds
 
-- OpenLara source is pinned as a Git submodule.
-- CMake + Android NDK builds native `libgame.so` for `arm64-v8a` and `armeabi-v7a`. The same CI run publishes a separate `LaraForge-native-libraries` artifact for in-app native updates.
-- The APK packages the OpenLara engine source from `OpenLara/src`, including C/C++, headers, assembly, shaders, and native build files, as editable assets.
-- On launch, the packaged source is installed into app-private `files/OpenLaraSource`. The installer distinguishes files from folders correctly, repairs the earlier empty-folder extraction bug, and moves those legacy placeholders to a hidden backup folder rather than losing them.
-- The editor starts with a full-width code pane and a **FILES** button. The source explorer navigates one folder at a time; tapping a source file opens its actual contents in the editor. The app reports the installed source-file count and size.
-- **OPEN** imports an external C/C++/shader file as a writable workspace copy. **EXPORT** creates a ZIP of the editable source tree. Saved C/C++ edits, renames, and deletions are recorded for native compilation.
-- **GITHUB** securely saves a fine-grained GitHub token using Android Keystore. **APPLY** uploads the changed C/C++ source overlay to `runtime_overrides/` on `main`, waits for the Android CI workflow, downloads the rebuilt native libraries, and installs the matching `libgame.so` into app-private storage.
-- **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or ZIP archive, including the `Tomb-Raider-1` folder from the linked map/levels repository. The importer preserves the original filenames and creates the exact OpenLara aliases (`GYM`, `LEVEL1`, `LEVEL2`, `LEVEL3A`…`LEVEL10C`).
-- **RUN** launches the native engine in an in-app OpenGL ES 3.0 surface. The game screen has **LEVELS** to switch between imported stages and **EDITOR** to return to the open editor session. When `TITLE.PHD` is absent, the Android bootstrap can start directly in `GYM.PHD`.
-- No Termux dependency.
+- The APK packages the OpenLara engine source from the pinned `OpenLara/src` submodule as editable assets.
+- Source files are copied to app-private storage at `files/OpenLaraSource`.
+- **FILES** browses the installed engine source. Tapping a C/C++ file opens its real contents in the editor.
+- **OPEN** imports an external source file as a writable workspace copy. **EXPORT** creates a ZIP of the editable source tree.
+- **TOOLCHAIN** imports Android-native Clang/LLD and an NDK-compatible sysroot from a local ZIP.
+- **BUILD** compiles the OpenLara Android entry point and its C/C++ support files on the phone, links `libgame.so`, verifies the ELF architecture and installs it locally.
+- **RUN** loads the locally-built `libgame.so` on the next app process start.
+- The editor/build/run workflow has no GitHub token, cloud compiler, Termux runtime dependency or app internet permission.
+- **DATA** imports Tomb Raider 1 PC `.PHD` levels from an extracted folder or ZIP archive.
 
-## Build
+## Offline setup
 
-Requirements: JDK 17, Android SDK Platform 35, Android NDK 27.2.12479018, CMake 3.22.1, Gradle 8.7.
+Import the compiler once from a ZIP stored on the phone. LaraForge does not download compiler tools, source files, libraries or game data. After importing the toolchain and game data, editing, building and running work offline.
+
+The toolchain ZIP contains `toolchain.properties` and a `usr/` prefix with:
+
+- `usr/bin/clang`, `clang++`, `ld.lld`, `llvm-ar`, `llvm-ranlib`, `cmake` and `ninja`.
+- `usr/include/` headers.
+- `usr/lib/clang/<version>/include/` Clang resource headers.
+- `usr/lib/` Android system-library stubs and `libc++_shared.so`.
+
+The compiler executables must match the architecture of the running LaraForge process. The sysroot must provide the Android GLESv3, OpenSLES, log and android libraries.
+
+### Prepare the ZIP in Termux
+
+Termux is only a one-time packaging helper; LaraForge does not depend on it after import. On the phone, install the required packages (this initial package installation may need internet access):
+
+```sh
+pkg install clang lld cmake ninja ndk-sysroot libc++ zip unzip
+```
+
+Copy `tools/package-local-toolchain.sh` into Termux and run:
+
+```sh
+termux-setup-storage
+bash package-local-toolchain.sh /sdcard/Download/LaraForge-OnDevice-Toolchain.zip
+```
+
+Then open LaraForge → **TOOLCHAIN → Import toolchain ZIP** and select `LaraForge-OnDevice-Toolchain.zip`. LaraForge extracts the compiler into private app storage and runs an actual C++ compile test before accepting it. Keep the ZIP as an offline backup. Create it on the same Android CPU architecture as the phone that runs LaraForge.
+
+### Android executable policy
+
+Launching native compiler executables from writable app-private storage is restricted for applications targeting Android API 29 and later. This sideloaded developer build therefore targets API 28 so the local toolchain can execute. It still compiles against Android SDK 35 and keeps `minSdk 23`. This API target is intended for a sideloaded developer tool, not a Play Store release.
+
+## Native engine build
+
+Build the Android application with JDK 17, Android SDK Platform 35, Android NDK 27.2.12479018, CMake 3.22.1 and Gradle 8.7:
 
 ```sh
 gradle --no-daemon assembleDebug
 ```
 
-Gradle packages source files from the pinned OpenLara submodule into the APK and compiles the native engine. APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+The APK packages the default OpenLara engine for `arm64-v8a` and `armeabi-v7a`. The on-device BUILD action targets the ABI of the running app process and mirrors the existing Android native target:
 
-## Importing game data
+- `platform/android/app/src/main/cpp/main.cpp` (with LaraForge's game-data bootstrap and JNI level-switch patch).
+- `libs/stb_vorbis/stb_vorbis.c`.
+- `libs/minimp3/minimp3.cpp`.
+- `libs/tinf/tinflate.c`.
 
-Use **DATA → Choose folder** and select the extracted `Tomb-Raider-1` directory, or choose the downloaded ZIP from [andrewsyc's Tomb Raider levels repository](https://github.com/andrewsyc/Tomb-Raider-1-2-3-4-5-Map-viewer-and-levels). LaraForge remembers the SAF folder/ZIP URI when the Android document provider grants persistent access. Re-import it later from **DATA → Re-import remembered location**; forgetting the bookmark does not delete the copied game files. LaraForge copies PC `.PHD` level files into its app-specific `OpenLara/DATA` directory. It preserves every original filename and creates aliases matching the engine's real level table: `00-Laras-Home.PHD` becomes `GYM.PHD`, `01-Caves.PHD` becomes `LEVEL1.PHD`, `02-City-of-Vilcabamba.PHD` becomes `LEVEL2.PHD`, and subsequent levels map to names such as `LEVEL3A.PHD`, `LEVEL3B.PHD`, `LEVEL7A.PHD`, `LEVEL8A.PHD`, and `LEVEL10C.PHD`. Unfinished Business levels are mapped separately to `EGYPT.PHD`, `CAT.PHD`, `END.PHD`, and `END2.PHD`.
+Most OpenLara game logic is implemented through included engine headers, as in the existing Android CMake target. Additional standalone `.cpp` files must be added to that native target before their translation units can be linked.
 
-The linked repository contains extracted level data and is not a complete retail game installation; LaraForge does not bundle or download those copyrighted assets. Import only files you are legally entitled to use. For a complete first run, a compatible original Tomb Raider 1 PC/DOS data set is preferable. Do not use Tomb Raider I–III Remastered data; it is not the original data layout expected by this engine path.
+Build output:
 
-OpenLara recognizes original PS1 data such as `PSXDATA/GYM.PSX` too, but the simplest first test is the original PC/DOS TR1 `.PHD` files. OpenLara normally starts from `TITLE.PHD`; LaraForge's Android bootstrap falls back to `GYM.PHD` when a compatible title file is not part of the selected level set. See https://docs.libretro.com/library/openlara/ for supported extensions and folder layout.
+```text
+files/NativeBuild/<abi>/libgame_custom.so
+files/NativeBuild/<abi>/libc++_shared.so
+```
 
-## Native C/C++ build and apply
+Fully close and reopen LaraForge after a successful BUILD, then press RUN so Android loads the newly-installed native library. The packaged engine remains available as a fallback if the custom library cannot load.
 
-The app does not run the Linux-hosted Android NDK compiler on the phone. Instead, **APPLY** uses GitHub Actions as the build runner and the repository's pinned Android NDK/CMake toolchain. Only the saved C/C++ and header files in the change list are uploaded, as `runtime_overrides/source-package.zip`, together with a deletion manifest. The workflow overlays those files onto the pinned OpenLara submodule before Gradle/CMake compiles `libgame.so` for both supported Android ABIs.
+## Game data
 
-### One-time GitHub connection
+Use **DATA → Choose folder** to select the extracted `Tomb-Raider-1` directory, or choose a ZIP containing original PC `.PHD` levels. LaraForge copies levels into its app-specific `OpenLara/DATA` directory and maps filenames to OpenLara aliases such as `GYM.PHD`, `LEVEL1.PHD`, `LEVEL2.PHD`, `LEVEL3A.PHD` and `LEVEL10C.PHD`. It remembers the SAF folder/ZIP URI when the provider grants persistent access.
 
-1. Create a GitHub fine-grained personal access token for only `khalilxmodz-stack/LaraForge`.
-2. Grant **Contents: Read and write** and **Actions: Read**. The repository must have GitHub Actions enabled and allow pushes to `main`.
-3. In LaraForge, open **GITHUB**, paste the token, and choose **Verify and save**. The token is encrypted with Android Keystore and stored in this app's private preferences.
-4. Save your C/C++ edits, then press **APPLY** and confirm **Build native engine**.
-
-LaraForge commits the source overlay to `main`, waits for that exact commit's Android CI run, and downloads the `LaraForge-native-libraries` artifact when the NDK build passes. The matching `libgame.so` is installed at `files/NativeBuild/<abi>/libgame_custom.so`. The original APK and game-data folder are not replaced.
-
-**Restart requirement:** Android cannot replace a native library already loaded into the current process. After APPLY reports success, fully close LaraForge and open it again. The next `RUN` loads the downloaded native library instead of the packaged default library. If the native build fails, the previous installed game library remains available.
-
-The current Android target compiles the OpenLara Android entry point and the upstream Android native dependencies; most game logic is included through the engine headers. Editing unrelated platform-specific `.cpp` files that are not part of the Android target will not add those files to the Android link automatically. Shader, Java, XML, and other non-C/C++ edits are not part of this native library update path. The **EXPORT** ZIP remains available for moving the source workspace outside the app.
-
-### Token permissions and privacy
-
-The token is sent only to `api.github.com` for repository commits, workflow status, and artifact downloads. It is not written to the source ZIP or committed repository. The Android app stores the encrypted token locally; revoke it from GitHub settings when no longer needed.
+The data-only level repository is not a complete retail game installation. LaraForge does not bundle copyrighted Tomb Raider level, audio or video data. Import only files you are legally entitled to use. Do not use Tomb Raider I–III Remastered data; it is not the original data layout expected by this engine path.
 
 ## Licensing
 
-OpenLara source and its upstream BSD 2-Clause license are retained. LaraForge does not distribute copyrighted Tomb Raider level, audio, or video data. Import data only from a copy you are legally entitled to use.
+OpenLara source and its upstream BSD 2-Clause license are retained. LaraForge does not distribute copyrighted Tomb Raider game data.
