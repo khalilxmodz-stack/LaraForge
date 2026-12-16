@@ -36,6 +36,27 @@ string(REPLACE "${OPENLARA_DEFAULT_INIT}" "${LARAFORGE_GAME_INIT}" OPENLARA_ANDR
 set(LARAFORGE_PATCHED_ANDROID_MAIN "${CMAKE_CURRENT_BINARY_DIR}/laraforge_openlara_main.cpp")
 file(WRITE "${LARAFORGE_PATCHED_ANDROID_MAIN}" "${OPENLARA_ANDROID_MAIN_CONTENT}")
 
+# Expose OpenLara's existing Game::init(levelName) entry point to Android.
+# This executes on the GLSurfaceView thread after the previous level is deinitialized.
+set(LARAFORGE_LOAD_LEVEL_JNI [=[
+JNI_METHOD(void, nativeLoadLevel)(JNIEnv* env, jobject obj, jstring jlevelFile) {
+    if (!jlevelFile) return;
+    const char* levelFile = env->GetStringUTFChars(jlevelFile, NULL);
+    if (levelFile && levelFile[0]) {
+        Game::deinit();
+        Game::init(levelFile);
+    }
+    if (levelFile) env->ReleaseStringUTFChars(jlevelFile, levelFile);
+}
+]=])
+set(LARAFORGE_NATIVE_FREE_MARKER "JNI_METHOD(void, nativeFree)(JNIEnv* env) {")
+string(FIND "\${OPENLARA_ANDROID_MAIN_CONTENT}" "\${LARAFORGE_NATIVE_FREE_MARKER}" LARAFORGE_FREE_POSITION)
+if(LARAFORGE_FREE_POSITION EQUAL -1)
+    message(FATAL_ERROR "Could not locate OpenLara nativeFree JNI function")
+endif()
+string(REPLACE "\${LARAFORGE_NATIVE_FREE_MARKER}" "\${LARAFORGE_LOAD_LEVEL_JNI}\n\${LARAFORGE_NATIVE_FREE_MARKER}" OPENLARA_ANDROID_MAIN_CONTENT "\${OPENLARA_ANDROID_MAIN_CONTENT}")
+file(WRITE "\${LARAFORGE_PATCHED_ANDROID_MAIN}" "\${OPENLARA_ANDROID_MAIN_CONTENT}")
+
 add_library(game SHARED
     "${LARAFORGE_PATCHED_ANDROID_MAIN}"
     "${OPENLARA_ROOT}/libs/stb_vorbis/stb_vorbis.c"
