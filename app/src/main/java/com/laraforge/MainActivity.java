@@ -25,6 +25,7 @@ import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
     private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43;
+    private static final long MAX_EDITOR_BYTES = 8L * 1024L * 1024L;
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File sourceRoot, selectedFile;
     private LinearLayout fileList, tabStrip;
@@ -145,14 +146,39 @@ public class MainActivity extends Activity {
     }
 
     private void openFile(File f) {
-        if(dirty && selectedFile!=null) saveCurrent();
-        if(!openFiles.contains(f))openFiles.add(f);
-        try(FileInputStream in=new FileInputStream(f)) {
-            if(f.length()>1024*1024){toast("File exceeds the 1 MB editor limit.");return;}
-            byte[] data=new byte[(int)f.length()]; int n=in.read(data);
-            loadingFile=true; editor.setText(new String(data,0,Math.max(0,n),StandardCharsets.UTF_8)); loadingFile=false;
-            selectedFile=f; dirty=false; updateTitle(); refreshFiles(); refreshTabs();
-        } catch(Exception e){loadingFile=false;toast("Open failed: "+e.getMessage());}
+        if(f==null || !f.isFile() || !f.canRead()) {
+            toast("This source file cannot be read.");
+            return;
+        }
+        if(f.length()>MAX_EDITOR_BYTES) {
+            toast("File is larger than the 8 MB editor limit.");
+            return;
+        }
+        if(dirty && selectedFile!=null && !saveCurrent()) return;
+        try(InputStream in=new FileInputStream(f); ByteArrayOutputStream buffer=new ByteArrayOutputStream()) {
+            byte[] chunk=new byte[16384];
+            int count;
+            long total=0;
+            while((count=in.read(chunk))!=-1) {
+                total+=count;
+                if(total>MAX_EDITOR_BYTES) throw new IOException("File is larger than the 8 MB editor limit.");
+                buffer.write(chunk,0,count);
+            }
+            String content=new String(buffer.toByteArray(),StandardCharsets.UTF_8);
+            loadingFile=true;
+            editor.setText(content);
+            loadingFile=false;
+            selectedFile=f;
+            if(!openFiles.contains(f)) openFiles.add(f);
+            dirty=false;
+            updateTitle();
+            refreshFiles();
+            refreshTabs();
+            log("Opened "+relative(f));
+        } catch(Exception e) {
+            loadingFile=false;
+            toast("Open failed: "+e.getMessage());
+        }
     }
     private void updateTitle() {
         if(selectedFile==null){fileTitle.setText("No file open");return;}
@@ -172,18 +198,32 @@ public class MainActivity extends Activity {
         }
     }
     private void closeTab(File f) {
-        if(f.equals(selectedFile)&&dirty)saveCurrent();
+        if(f.equals(selectedFile)&&dirty&&!saveCurrent()) return;
         openFiles.remove(f);
         if(f.equals(selectedFile)) {
-            selectedFile=null; dirty=false;
-            if(!openFiles.isEmpty())openFile(openFiles.get(openFiles.size()-1));
-            else {loadingFile=true;editor.setText("");loadingFile=false;updateTitle();}
+            selectedFile=null;
+            dirty=false;
+            if(!openFiles.isEmpty()) openFile(openFiles.get(openFiles.size()-1));
+            else {
+                loadingFile=true;
+                editor.setText("");
+                loadingFile=false;
+                updateTitle();
+            }
         }
-        refreshTabs();refreshFiles();
+        refreshTabs();
+        refreshFiles();
     }
-    private void saveCurrent() {
-        if(selectedFile==null){toast("Open a source file first.");return;}
-        if(write(selectedFile,editor.getText().toString())){dirty=false;log("Saved "+relative(selectedFile));refreshFiles();}
+    private boolean saveCurrent() {
+        if(selectedFile==null) {
+            toast("Open a source file first.");
+            return false;
+        }
+        if(!write(selectedFile,editor.getText().toString())) return false;
+        dirty=false;
+        log("Saved "+relative(selectedFile));
+        refreshFiles();
+        return true;
     }
     private void createFile() {
         File parent=selectedFile!=null?selectedFile.getParentFile():sourceRoot;
@@ -198,7 +238,7 @@ public class MainActivity extends Activity {
         ask("Rename file",selectedFile.getName(),name->{
             if(!safe(name))return;File old=selectedFile,target=new File(old.getParentFile(),name);
             if(target.exists()){toast("Name already exists.");return;}
-            saveCurrent();
+            if(!saveCurrent()) return;
             if(old.renameTo(target)){
                 int index=openFiles.indexOf(old);if(index>=0)openFiles.set(index,target);
                 selectedFile=target;dirty=false;openFile(target);refreshFiles();
@@ -218,6 +258,10 @@ public class MainActivity extends Activity {
     private void pickSourceFile() {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{
+            "text/plain","application/octet-stream","text/x-c","text/x-csrc",
+            "text/x-c++src","text/x-chdr","text/x-c++hdr"
+        });
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(intent,SOURCE_REQUEST);
     }
@@ -256,7 +300,7 @@ public class MainActivity extends Activity {
             if(requestCode==DATA_REQUEST) {
                 try {getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
                 String rootId=DocumentsContract.getTreeDocumentId(uri);
-                count=copyPHDTree(uri,rootId,dataDir);
+                count=copyPHDTree(uri,rootId,dataDir,documentDisplayName(uri,rootId));
             } else if(requestCode==ZIP_REQUEST) {
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
                     if(in==null)throw new IOException("Cannot read selected ZIP");
@@ -268,7 +312,18 @@ public class MainActivity extends Activity {
             toast(found?"TR1 levels imported.":"No .PHD levels found in selection.");
         } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed: "+e.getMessage());}
     }
-    private int copyPHDTree(Uri tree,String parentId,File dataDir) throws Exception {
+    private String documentDisplayName(Uri tree,String documentId) {
+        try(Cursor cursor=getContentResolver().query(
+            DocumentsContract.buildDocumentUriUsingTree(tree,documentId),
+            new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)) {
+            if(cursor!=null&&cursor.moveToFirst()) {
+                String name=cursor.getString(0);
+                if(name!=null)return name;
+            }
+        } catch(Exception ignored) {}
+        return "";
+    }
+    private int copyPHDTree(Uri tree,String parentId,File dataDir,String relativePath) throws Exception {
         int count=0;
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parentId);
         String[] cols={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE};
@@ -277,11 +332,16 @@ public class MainActivity extends Activity {
             while(cursor.moveToNext()) {
                 String id=cursor.getString(0),name=cursor.getString(1),mime=cursor.getString(2);
                 if(name==null||name.equals(".")||name.equals(".."))continue;
-                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) count+=copyPHDTree(tree,id,dataDir);
-                else if(name.toLowerCase(Locale.US).endsWith(".phd")) {
+                String childPath=relativePath==null||relativePath.isEmpty()?name:relativePath+"/"+name;
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    count+=copyPHDTree(tree,id,dataDir,childPath);
+                } else if(name.toLowerCase(Locale.US).endsWith(".phd")) {
                     Uri fileUri=DocumentsContract.buildDocumentUriUsingTree(tree,id);
                     try(InputStream in=getContentResolver().openInputStream(fileUri)) {
-                        if(in!=null){importPHDStream(name,in,dataDir);count++;}
+                        if(in!=null) {
+                            importPHDStream(name,childPath,in,dataDir);
+                            count++;
+                        }
                     }
                 }
             }
@@ -297,25 +357,53 @@ public class MainActivity extends Activity {
                 String upper=path.toUpperCase(Locale.US);
                 if(!entry.isDirectory()&&upper.endsWith(".PHD")&&!upper.contains("PSX")) {
                     String name=path.substring(path.lastIndexOf('/')+1);
-                    importPHDStream(name,zip,dataDir);count++;
+                    importPHDStream(name,path,zip,dataDir);
+                    count++;
                 }
                 zip.closeEntry();
             }
         }
         return count;
     }
-    private void importPHDStream(String name,InputStream in,File dataDir) throws IOException {
+    private String openLaraLevelAlias(String sourcePath,String fileName) {
+        String upperPath=(sourcePath==null?"":sourcePath).replace('\\','/').toUpperCase(Locale.US);
+        String upperName=fileName.toUpperCase(Locale.US);
+        if(upperName.equals("HOME.PHD"))return "GYM.PHD";
+        if(upperName.equals("GYM.PHD"))return "GYM.PHD";
+        if(upperName.matches("^LEVEL(?:1|2|3A|3B|4|5|6|7A|7B|8A|8B|8C|10A|10B|10C)\\.PHD$"))return upperName;
+
+        String base=upperName;
+        int dash=base.indexOf('-');
+        if(dash!=2||base.length()<7||!Character.isDigit(base.charAt(0))||!Character.isDigit(base.charAt(1)))return null;
+        int number=Integer.parseInt(base.substring(0,2));
+        boolean unfinished=upperPath.contains("UNFINISHED")||upperPath.contains("BONUS")
+            ||base.contains("RETURN-TO-EGYPT")||base.contains("TEMPLE-OF-THE-CAT")
+            ||base.contains("ATLANTEAN-STRONGHOLD")||base.contains("THE-HIVE");
+        if(unfinished) {
+            String[] bonus={"","EGYPT.PHD","CAT.PHD","END.PHD","END2.PHD"};
+            return number>0&&number<bonus.length?bonus[number]:null;
+        }
+        String[] main={
+            "GYM.PHD","LEVEL1.PHD","LEVEL2.PHD","LEVEL3A.PHD","LEVEL3B.PHD",
+            "LEVEL4.PHD","LEVEL5.PHD","LEVEL6.PHD","LEVEL7A.PHD","LEVEL7B.PHD",
+            "LEVEL8A.PHD","LEVEL8B.PHD","LEVEL8C.PHD","LEVEL10A.PHD","LEVEL10B.PHD","LEVEL10C.PHD"
+        };
+        return number>=0&&number<main.length?main[number]:null;
+    }
+    private void importPHDStream(String name,String sourcePath,InputStream in,File dataDir) throws IOException {
         String safe=safeImportedName(name);
         File original=new File(dataDir,safe);
         copyStream(in,original,16L*1024L*1024L);
-        String upper=safe.toUpperCase(Locale.US);
-        String alias=null;
-        if(upper.matches("^\\d{2}-.+\\.PHD$")) {
-            int number=Integer.parseInt(upper.substring(0,2));
-            alias=number==0?"HOME.PHD":"LEVEL"+number+".PHD";
-        }
-        if(alias!=null&&!alias.equalsIgnoreCase(safe)) {
-            try(InputStream copy=new FileInputStream(original)){copyStream(copy,new File(dataDir,alias),16L*1024L*1024L);}
+        String alias=openLaraLevelAlias(sourcePath,safe);
+        if(alias!=null) {
+            try(InputStream copy=new FileInputStream(original)) {
+                copyStream(copy,new File(dataDir,alias),16L*1024L*1024L);
+            }
+            if(alias.equals("GYM.PHD")) {
+                try(InputStream copy=new FileInputStream(original)) {
+                    copyStream(copy,new File(dataDir,"HOME.PHD"),16L*1024L*1024L);
+                }
+            }
         }
     }
     private void copyStream(InputStream in,File target,long limit) throws IOException {
@@ -327,22 +415,48 @@ public class MainActivity extends Activity {
     }
     private String displayName(Uri uri) {
         try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
-            if(c!=null&&c.moveToFirst())return c.getString(0);
+            if(c!=null&&c.moveToFirst()) {
+                String name=c.getString(0);
+                if(name!=null&&!name.trim().isEmpty())return name;
+            }
         }catch(Exception ignored){}
-        String p=uri.getLastPathSegment();return p==null?"imported.cpp":p;
+        String p=uri.getLastPathSegment();
+        return p==null||p.trim().isEmpty()?"imported.cpp":p;
     }
     private boolean isSourceFile(String name) {
+        if(name==null)return false;
         String n=name.toLowerCase(Locale.US);
-        return n.endsWith(".cpp")||n.endsWith(".c")||n.endsWith(".h")||n.endsWith(".hpp")||n.endsWith(".cc")||n.endsWith(".inl")||n.endsWith(".glsl")||n.endsWith(".vert")||n.endsWith(".frag");
+        return n.endsWith(".c")||n.endsWith(".cpp")||n.endsWith(".cc")||n.endsWith(".cxx")
+            ||n.endsWith(".h")||n.endsWith(".hh")||n.endsWith(".hpp")||n.endsWith(".hxx")
+            ||n.endsWith(".ipp")||n.endsWith(".inc")||n.endsWith(".inl")
+            ||n.endsWith(".m")||n.endsWith(".mm")||n.endsWith(".glsl")
+            ||n.endsWith(".vert")||n.endsWith(".frag")||n.endsWith(".shader");
     }
     private String safeImportedName(String name) {
         String n=name==null?"imported.cpp":name.replaceAll("[^A-Za-z0-9._-]","_");
         return n.isEmpty()?"imported.cpp":n;
     }
-    private boolean hasTR1Level(File root) {
-        File d=new File(root,"DATA");
-        return new File(d,"GYM.PHD").exists()||new File(d,"LEVEL1.PHD").exists()||new File(d,"HOME.PHD").exists()
-            ||new File(root,"GYM.PHD").exists()||new File(root,"LEVEL1.PHD").exists();
+    private boolean ensureRunnableTR1Data(File root) {
+        File dataDir=new File(root,"DATA");
+        if(!dataDir.exists()&&!dataDir.mkdirs())return false;
+        File gym=new File(dataDir,"GYM.PHD");
+        if(gym.isFile()&&gym.length()>0)return true;
+        File[] candidates={
+            new File(dataDir,"HOME.PHD"),new File(root,"GYM.PHD"),new File(root,"HOME.PHD"),
+            new File(dataDir,"LEVEL1.PHD"),new File(root,"LEVEL1.PHD")
+        };
+        for(File candidate:candidates) {
+            if(candidate.isFile()&&candidate.length()>0) {
+                try(InputStream in=new FileInputStream(candidate)) {
+                    copyStream(in,gym,16L*1024L*1024L);
+                    return gym.isFile()&&gym.length()>0;
+                } catch(Exception e) {
+                    log("Could not prepare GYM.PHD: "+e.getMessage());
+                    return false;
+                }
+            }
+        }
+        return false;
     }
     private File gameDataDir() {
         File f=getExternalFilesDir("OpenLara");if(f==null)f=new File(getFilesDir(),"OpenLara");
@@ -355,12 +469,11 @@ public class MainActivity extends Activity {
             .setPositiveButton("OK",null).show();
     }
     private void runGame() {
-        if(dirty)saveCurrent();
+        if(dirty&&!saveCurrent())return;
         File data=gameDataDir();
-        boolean found=hasTR1Level(data)||new File(data,"PSXDATA/GYM.PSX").exists()||new File(data,"DATA/GYM.SAT").exists();
-        if(!found) {
-            new AlertDialog.Builder(this).setTitle("Tomb Raider levels missing")
-                .setMessage("Tap DATA and import the extracted Tomb-Raider-1 folder or its ZIP. LaraForge supports the PC .PHD level files.")
+        if(!ensureRunnableTR1Data(data)) {
+            new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data is incomplete")
+                .setMessage("OpenLara needs a valid DATA/GYM.PHD file to identify Tomb Raider 1. Import the Tomb-Raider-1 folder or its ZIP; LaraForge maps the imported levels to the filenames expected by OpenLara.")
                 .setPositiveButton("Import DATA",(d,w)->pickGameData()).setNegativeButton("Cancel",null).show();
             return;
         }
