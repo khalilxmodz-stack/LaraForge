@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
                     count=importPHDZip(in,dataDir);
                 }
             } else return;
-            boolean found=hasTR1Level(destination);
+            boolean found=ensureRunnableTR1Data(destination);
             log("Imported "+count+" Tomb Raider PC level file(s). "+(found?"Ready to RUN.":"No usable .PHD level was found."));
             toast(found?"TR1 levels imported.":"No .PHD levels found in selection.");
         } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed: "+e.getMessage());}
