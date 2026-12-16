@@ -20,18 +20,19 @@ case "$(uname -m)" in
   *) echo "Unsupported Termux host architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
+STUB_DIR="$PREFIX/opt/ndk-multilib/$SYSROOT_TRIPLE/lib"
+[ -d "$STUB_DIR" ] || {
+  echo "Missing $STUB_DIR. Install ndk-multilib-native-stubs." >&2
+  exit 1
+}
 for lib in libandroid.so liblog.so libGLESv3.so libOpenSLES.so; do
-  find "$PREFIX/$SYSROOT_TRIPLE/lib" -name "$lib" -print -quit | grep -q . || {
+  find "$STUB_DIR" -name "$lib" -print -quit | grep -q . || {
     echo "Android NDK linker stub is missing $lib. Install ndk-multilib-native-stubs." >&2
     exit 1
   }
 done
 find "$PREFIX/lib" -name libc++_shared.so -print -quit | grep -q . || {
   echo "libc++_shared.so is missing. Install the libc++ package." >&2
-  exit 1
-}
-[ -d "$PREFIX/$SYSROOT_TRIPLE/lib" ] || {
-  echo "Missing $PREFIX/$SYSROOT_TRIPLE/lib. Install ndk-multilib-native-stubs." >&2
   exit 1
 }
 
@@ -46,7 +47,8 @@ done
 # Dereference Termux symlinks so LaraForge's ZIP importer can safely extract files.
 cp -aL "$PREFIX/include/." "$STAGE/usr/include/"
 cp -aL "$PREFIX/lib/." "$STAGE/usr/lib/"
-cp -aL "$PREFIX/$SYSROOT_TRIPLE" "$STAGE/usr/"
+mkdir -p "$STAGE/usr/$SYSROOT_TRIPLE"
+cp -aL "$STUB_DIR" "$STAGE/usr/$SYSROOT_TRIPLE/lib"
 for item in "$PREFIX"/share/cmake-* "$PREFIX"/share/llvm; do
   [ -e "$item" ] || continue
   cp -aL "$item" "$STAGE/usr/share/"
