@@ -29,9 +29,8 @@ final class GitHubNativeBuilder {
                 if(snapshot.isEmpty())throw new IOException("Save a C/C++ file before building.");
                 listener.progress("Preparing edited source files…");
                 File zip=makeZip(app,sourceRoot,snapshot);
-                File deleted=makeDeletedList(app,snapshot);
                 listener.progress("Uploading source changes to GitHub…");
-                String commit=push(token,zip,deleted);
+                String commit=push(token,zip);
                 JSONObject run=waitForRun(token,commit,listener);
                 listener.progress("NDK build succeeded. Downloading native libraries…");
                 File root=new File(app.getFilesDir(),"NativeBuild");
@@ -71,17 +70,14 @@ final class GitHubNativeBuilder {
                 }
                 zip.closeEntry();
             }
-        }
-        return out;
-    }
-
-    private static File makeDeletedList(Context c,Set<String> changes) throws Exception {
-        File out=new File(c.getCacheDir(),"deleted-source-files.txt");
-        try(FileOutputStream stream=new FileOutputStream(out)) {
+            StringBuilder deleted=new StringBuilder();
             for(String item:changes)if(item.startsWith("!")) {
                 String rel=safe(item.substring(1));
-                if(rel!=null&&isNativeSource(rel)){stream.write(rel.getBytes(StandardCharsets.UTF_8));stream.write('\n');}
+                if(rel!=null&&isNativeSource(rel))deleted.append(rel).append('\n');
             }
+            zip.putNextEntry(new ZipEntry(".laraforge-deleted-files.txt"));
+            zip.write(deleted.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
         }
         return out;
     }
@@ -101,29 +97,23 @@ final class GitHubNativeBuilder {
         return p;
     }
 
-    private static String push(String token,File zip,File deleted) throws Exception {
-        JSONObject ref=api("GET",API+"/git/ref/heads/main",token,null);
-        String parent=ref.getJSONObject("object").getString("sha");
-        JSONObject commit=api("GET",API+"/git/commits/"+parent,token,null);
-        String base=commit.getJSONObject("tree").getString("sha");
-        String zipSha=blob(token,zip),deleteSha=blob(token,deleted);
-        JSONArray entries=new JSONArray();
-        entries.put(new JSONObject().put("path","runtime_overrides/source-overrides.zip").put("mode","100644").put("type","blob").put("sha",zipSha));
-        entries.put(new JSONObject().put("path","runtime_overrides/deleted-files.txt").put("mode","100644").put("type","blob").put("sha",deleteSha));
-        JSONObject tree=api("POST",API+"/git/trees",token,new JSONObject().put("base_tree",base).put("tree",entries));
-        JSONObject next=api("POST",API+"/git/commits",token,new JSONObject()
+    private static String push(String token,File zip) throws Exception {
+        String endpoint=API+"/contents/runtime_overrides/source-package.zip";
+        String existingSha=null;
+        try {
+            JSONObject existing=api("GET",endpoint+"?ref=main",token,null);
+            existingSha=existing.optString("sha",null);
+        } catch(IOException e) {
+            if(e.getMessage()==null||!e.getMessage().contains("GitHub API 404"))throw e;
+        }
+        byte[] data=read(zip,48L*1024L*1024L);
+        JSONObject body=new JSONObject()
             .put("message","Apply LaraForge editor changes for native NDK build")
-            .put("tree",tree.getString("sha")).put("parents",new JSONArray().put(parent)));
-        String sha=next.getString("sha");
-        api("PATCH",API+"/git/refs/heads/main",token,new JSONObject().put("sha",sha).put("force",false));
-        return sha;
-    }
-
-    private static String blob(String token,File file) throws Exception {
-        byte[] data=read(file,48L*1024L*1024L);
-        JSONObject result=api("POST",API+"/git/blobs",token,new JSONObject()
-            .put("content",Base64.encodeToString(data,Base64.NO_WRAP)).put("encoding","base64"));
-        return result.getString("sha");
+            .put("content",Base64.encodeToString(data,Base64.NO_WRAP))
+            .put("branch","main");
+        if(existingSha!=null&&!existingSha.isEmpty())body.put("sha",existingSha);
+        JSONObject result=api("PUT",endpoint,token,body);
+        return result.getJSONObject("commit").getString("sha");
     }
 
     private static JSONObject waitForRun(String token,String sha,Listener listener) throws Exception {
