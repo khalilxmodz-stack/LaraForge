@@ -106,27 +106,103 @@ public class MainActivity extends Activity {
     }
 
     private void extractBundledSource() {
-        if(!sourceRoot.exists()) sourceRoot.mkdirs();
-        try { copyAssetTree("openlara_source",sourceRoot); }
-        catch(Exception e){log("Source extraction error: "+e.getMessage());}
-    }
-    private void copyAssetTree(String assetPath,File target) throws IOException {
-        if(!target.exists()) target.mkdirs();
-        String[] children;
-        try { children=getAssets().list(assetPath); } catch(Exception e){children=new String[0];}
-        if(children!=null && children.length>0) {
-            for(String child:children) copyAssetTree(assetPath+"/"+child,new File(target,child));
+        if(!sourceRoot.exists()&&!sourceRoot.mkdirs()) {
+            log("Cannot create source workspace.");
             return;
         }
-        try(InputStream in=getAssets().open(assetPath)) {
-            if(target.exists() && target.isFile() && target.length()>0) return;
-            File parent=target.getParentFile(); if(parent!=null&&!parent.exists())parent.mkdirs();
-            try(FileOutputStream out=new FileOutputStream(target)) {
-                byte[] buf=new byte[8192]; int n; while((n=in.read(buf))>0)out.write(buf,0,n);
-            }
-        } catch(FileNotFoundException ignored) {
-            target.mkdirs();
+        try {
+            copyAssetTree("openlara_source",sourceRoot);
+            int[] counts=countSourceFiles(sourceRoot);
+            log("OpenLara source installed • "+counts[0]+" code files • "+formatBytes(counts[1])+". Tap FILES to browse.");
+        } catch(Exception e) {
+            log("Source installation failed: "+e.getMessage());
         }
+    }
+
+    private int[] countSourceFiles(File directory) {
+        int files=0;
+        long bytes=0;
+        File[] children=directory.listFiles();
+        if(children!=null)for(File child:children) {
+            if(child.getName().startsWith("."))continue;
+            if(child.isDirectory()) {
+                int[] nested=countSourceFiles(child);
+                files+=nested[0];
+                bytes+=nested[1];
+            } else if(isSourceFile(child.getName())||child.getName().equalsIgnoreCase("CMakeLists.txt")) {
+                files++;
+                bytes+=child.length();
+            }
+        }
+        return new int[]{files,(int)Math.min(Integer.MAX_VALUE,bytes)};
+    }
+
+    private String formatBytes(long bytes) {
+        if(bytes>=1024L*1024L)return String.format(Locale.US,"%.1f MB",bytes/(1024.0*1024.0));
+        if(bytes>=1024L)return String.format(Locale.US,"%.0f KB",bytes/1024.0);
+        return bytes+" B";
+    }
+
+    private void copyAssetTree(String assetPath,File target) throws IOException {
+        String[] children=getAssets().list(assetPath);
+        if(children!=null&&children.length>0) {
+            if(target.exists()&&!target.isDirectory()) {
+                if(!target.delete())throw new IOException("Cannot replace folder: "+target.getName());
+            }
+            if(!target.exists()&&!target.mkdirs())throw new IOException("Cannot create folder: "+target.getName());
+            for(String child:children)copyAssetTree(assetPath+"/"+child,new File(target,child));
+            return;
+        }
+
+        InputStream assetStream;
+        try {
+            assetStream=getAssets().open(assetPath);
+        } catch(FileNotFoundException notAFile) {
+            // An empty asset directory has no stream and no children.
+            if(!target.exists()&&!target.mkdirs())throw new IOException("Cannot create folder: "+target.getName());
+            return;
+        }
+
+        try(InputStream in=assetStream) {
+            if(target.exists()&&target.isDirectory())preserveLegacyDirectory(target);
+            if(target.exists()&&target.isFile()&&target.length()>0)return;
+            File parent=target.getParentFile();
+            if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create parent directory.");
+            File temporary=new File(target.getParentFile(),target.getName()+".installing");
+            try(FileOutputStream out=new FileOutputStream(temporary)) {
+                byte[] buffer=new byte[16384];
+                int count;
+                while((count=in.read(buffer))!=-1)out.write(buffer,0,count);
+                out.getFD().sync();
+            }
+            if(target.exists()&&!target.delete()) {
+                temporary.delete();
+                throw new IOException("Cannot replace source file: "+target.getName());
+            }
+            if(!temporary.renameTo(target)) {
+                temporary.delete();
+                throw new IOException("Cannot install source file: "+target.getName());
+            }
+        }
+    }
+
+    private void preserveLegacyDirectory(File legacyDirectory) throws IOException {
+        String relativePath=relative(legacyDirectory);
+        File backup=new File(sourceRoot,".legacy-source-backup/"+relativePath);
+        File parent=backup.getParentFile();
+        if(parent!=null&&!parent.exists()&&!parent.mkdirs())throw new IOException("Cannot create source migration backup.");
+        if(backup.exists())deleteRecursively(backup);
+        if(!legacyDirectory.renameTo(backup)) {
+            throw new IOException("Cannot migrate old folder named "+legacyDirectory.getName());
+        }
+    }
+
+    private void deleteRecursively(File file) {
+        if(file.isDirectory()) {
+            File[] children=file.listFiles();
+            if(children!=null)for(File child:children)deleteRecursively(child);
+        }
+        file.delete();
     }
 
     // The old recursive sidebar displayed every file at once and folder rows
@@ -189,9 +265,12 @@ public class MainActivity extends Activity {
 
         Runnable refresh=new Runnable(){
             @Override public void run() {
-                File root=sourceRoot.getAbsoluteFile();
-                File dir=current[0].getAbsoluteFile();
-                if(!dir.getPath().startsWith(root.getPath()))current[0]=root;
+                File root=sourceRoot.getCanonicalFile();
+                File dir=current[0].getCanonicalFile();
+                if(!dir.equals(root)&&!dir.getPath().startsWith(root.getPath()+File.separator)) {
+                    current[0]=root;
+                    dir=root;
+                }
                 location.setText("OpenLara/src/"+relative(current[0]));
                 entries.clear();
                 labels.clear();
@@ -200,6 +279,7 @@ public class MainActivity extends Activity {
                     Arrays.sort(children,Comparator.comparing(File::isFile)
                         .thenComparing(File::getName,String.CASE_INSENSITIVE_ORDER));
                     for(File child:children) {
+                        if(child.getName().startsWith("."))continue;
                         if(child.isDirectory()||isSourceFile(child.getName())
                             ||child.getName().equalsIgnoreCase("CMakeLists.txt")) {
                             entries.add(child);
@@ -225,6 +305,7 @@ public class MainActivity extends Activity {
         });
         close.setOnClickListener(v->dialog.dismiss());
         list.setOnItemClickListener((parent,view,position,id)->{
+            if(position<0||position>=entries.size())return;
             File chosen=entries.get(position);
             if(chosen.isDirectory()) {
                 current[0]=chosen;
@@ -236,12 +317,27 @@ public class MainActivity extends Activity {
                 openFile(chosen);
             }
         });
+        list.setOnItemLongClickListener((parent,view,position,id)->{
+            if(position<0||position>=entries.size())return true;
+            File chosen=entries.get(position);
+            if(chosen.isFile()) {
+                new AlertDialog.Builder(this).setTitle(chosen.getName())
+                    .setMessage(relative(chosen)+"\n"+formatBytes(chosen.length()))
+                    .setPositiveButton("OPEN FILE",(d,w)->{
+                        currentDirectory=chosen.getParentFile();
+                        dialog.dismiss();
+                        openFile(chosen);
+                    }).setNegativeButton("Cancel",null).show();
+            }
+            return true;
+        });
         refresh.run();
     }
 
     private void openFile(File f) {
-        if(f==null || !f.isFile() || !f.canRead()) {
-            toast("This source file cannot be read.");
+        if(f==null || !f.exists() || f.isDirectory() || !f.canRead()) {
+            log("Open failed: the selected item is not an installed source file.");
+            toast("This item is a folder or cannot be read. Source installation may need repair.");
             return;
         }
         if(f.length()>MAX_EDITOR_BYTES) {
