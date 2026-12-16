@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Build a portable offline LaraForge compiler bundle on the phone.
 set -euo pipefail
-OUT="\${1:-$HOME/storage/downloads/LaraForge-OnDevice-Toolchain.zip}"
-: "\${PREFIX:?Run this script inside Termux.}"
+OUT="${1:-$HOME/storage/downloads/LaraForge-OnDevice-Toolchain.zip}"
+: "${PREFIX:?Run this script inside Termux.}"
 
 for tool in clang clang++ ld.lld cmake ninja zip unzip; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -14,18 +14,22 @@ done
   echo "Missing NDK sysroot or Clang resource headers. Install ndk-sysroot and clang." >&2
   exit 1
 }
-for lib in libandroid.so liblog.so libGLESv3.so libOpenSLES.so; do
-  find "$PREFIX/$SYSROOT_TRIPLE/lib" -name "$lib" -print -quit | grep -q . || {
-    echo "Android sysroot is missing $lib. Reinstall ndk-sysroot and libc++." >&2
-    exit 1
-  }
-done
-
 case "$(uname -m)" in
   aarch64|arm64) SYSROOT_TRIPLE="aarch64-linux-android" ;;
   arm*|armv*) SYSROOT_TRIPLE="arm-linux-androideabi" ;;
   *) echo "Unsupported Termux host architecture: $(uname -m)" >&2; exit 1 ;;
 esac
+
+for lib in libandroid.so liblog.so libGLESv3.so libOpenSLES.so; do
+  find "$PREFIX/$SYSROOT_TRIPLE/lib" -name "$lib" -print -quit | grep -q . || {
+    echo "Android NDK linker stub is missing $lib. Install ndk-multilib-native-stubs." >&2
+    exit 1
+  }
+done
+find "$PREFIX/lib" -name libc++_shared.so -print -quit | grep -q . || {
+  echo "libc++_shared.so is missing. Install the libc++ package." >&2
+  exit 1
+}
 [ -d "$PREFIX/$SYSROOT_TRIPLE/lib" ] || {
   echo "Missing $PREFIX/$SYSROOT_TRIPLE/lib. Install ndk-multilib-native-stubs." >&2
   exit 1
