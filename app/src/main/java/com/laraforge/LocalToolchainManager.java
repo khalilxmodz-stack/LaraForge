@@ -161,7 +161,7 @@ final class LocalToolchainManager {
             "-c","-fPIC",src.getAbsolutePath(),"-o",obj.getAbsolutePath())
             .directory(r).redirectErrorStream(true);
         pb.environment().putAll(environment(c));
-        Process process=pb.start(); StringBuilder output=new StringBuilder();
+        java.lang.Process process=pb.start(); StringBuilder output=new StringBuilder();
         try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))) {
             String line; while((line=reader.readLine())!=null) if(output.length()<6000) output.append(line).append('\n');
         }
