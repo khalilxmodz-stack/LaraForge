@@ -266,8 +266,8 @@ public class MainActivity extends Activity {
 
         Runnable refresh=new Runnable(){
             @Override public void run() {
-                File root=sourceRoot.getCanonicalFile();
-                File dir=current[0].getCanonicalFile();
+                File root=sourceRoot.getAbsoluteFile();
+                File dir=current[0].getAbsoluteFile();
                 if(!dir.equals(root)&&!dir.getPath().startsWith(root.getPath()+File.separator)) {
                     current[0]=root;
                     dir=root;
