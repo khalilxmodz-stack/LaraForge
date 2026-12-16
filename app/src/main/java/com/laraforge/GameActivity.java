@@ -22,7 +22,7 @@ public final class GameActivity extends Activity {
         if(content==null)content=new File(getFilesDir(),"OpenLara");
         if(!hasTR1Data(content)) {
             new AlertDialog.Builder(this).setTitle("Tomb Raider 1 data missing")
-                .setMessage("Import the original Tomb Raider 1 files first. LaraForge looks for DATA/GYM.PHD or GYM.PHD.")
+                .setMessage("A valid Tomb Raider 1 training level is required: DATA/GYM.PHD (or PSX/Saturn GYM data). Use DATA to import the original level files.")
                 .setPositiveButton("OK",(d,w)->finish()).show();
             return;
         }
@@ -44,9 +44,14 @@ public final class GameActivity extends Activity {
         setContentView(root);
     }
     private boolean hasTR1Data(File dir) {
-        return new File(dir,"DATA/GYM.PHD").exists()||new File(dir,"DATA/LEVEL1.PHD").exists()
-            ||new File(dir,"DATA/HOME.PHD").exists()||new File(dir,"GYM.PHD").exists()
-            ||new File(dir,"LEVEL1.PHD").exists()||new File(dir,"PSXDATA/GYM.PSX").exists()||new File(dir,"DATA/GYM.SAT").exists();
+        File[] requiredStartFiles={
+            new File(dir,"DATA/GYM.PHD"),new File(dir,"GYM.PHD"),
+            new File(dir,"PSXDATA/GYM.PSX"),new File(dir,"DATA/GYM.SAT")
+        };
+        for(File file:requiredStartFiles) {
+            if(file.isFile()&&file.length()>0)return true;
+        }
+        return false;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if(renderer!=null&&(e.getAction()==KeyEvent.ACTION_DOWN||e.getAction()==KeyEvent.ACTION_UP)) {
