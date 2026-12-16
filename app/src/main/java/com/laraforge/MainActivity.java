@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     private static final String PREF_DATA_URI = "remembered_data_uri";
     private static final String PREF_DATA_KIND = "remembered_data_kind";
     private static final String PREF_SOURCE_CHANGES = "modified_source_files";
+    private static final String PREF_EDITOR_FONT_SIZE = "editor_font_size";
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File sourceRoot, selectedFile, currentDirectory;
     private LinearLayout tabStrip;
@@ -64,6 +65,8 @@ public class MainActivity extends Activity {
         addTool(tools,"＋",v->createFile());
         addTool(tools,"OPEN",v->pickSourceFile());
         addTool(tools,"SAVE",v->saveCurrent());
+        addTool(tools,"FIND",v->showSearchDialog());
+        addTool(tools,"Aa",v->showEditorFontSettings());
         addTool(tools,"RENAME",v->renameCurrent());
         addTool(tools,"DEL",v->deleteCurrent());
         addTool(tools,"DATA",v->pickGameData());
@@ -78,9 +81,17 @@ public class MainActivity extends Activity {
         tabStrip=new LinearLayout(this); tabStrip.setOrientation(0); tabScroll.addView(tabStrip);
         editPane.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(38)));
         editor=new EditText(this); editor.setGravity(Gravity.TOP|Gravity.START); editor.setTextColor(ink); editor.setHintTextColor(Color.GRAY);
-        editor.setHint("Choose a file from OpenLara/src…"); editor.setTextSize(12); editor.setTypeface(Typeface.MONOSPACE); editor.setPadding(9,9,9,9);
-        editor.setBackgroundColor(Color.rgb(18,20,25));
+        editor.setHint("Choose a file from OpenLara/src…");
+        editor.setTextSize(preferences().getInt(PREF_EDITOR_FONT_SIZE,12));
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setPadding(9,9,9,9);
+        editor.setBackgroundColor(Color.rgb(16,19,25));
         editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // Keep long C/C++ statements on one line; EditText scrolls horizontally.
+        editor.setHorizontallyScrolling(true);
+        editor.setHorizontalScrollBarEnabled(true);
+        editor.setVerticalScrollBarEnabled(true);
+        editor.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         editPane.addView(editor,new LinearLayout.LayoutParams(-1,0,1));
         root.addView(editPane,new LinearLayout.LayoutParams(-1,0,1));
         CppSyntaxHighlighter.attach(editor);
@@ -105,6 +116,158 @@ public class MainActivity extends Activity {
         Button b=new Button(this); b.setText(title); b.setTextSize(10); b.setMinWidth(0); b.setMinimumWidth(0);
         b.setMinHeight(0); b.setMinimumHeight(0); b.setPadding(dp(5),0,dp(5),0); b.setAllCaps(false);
         b.setTextColor(Color.WHITE); b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent)); return b;
+    }
+
+    private void showSearchDialog() {
+        if(selectedFile==null) {
+            toast("Open a source file before searching.");
+            return;
+        }
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(1);
+        box.setPadding(dp(14),dp(8),dp(14),dp(8));
+        EditText query=new EditText(this);
+        query.setSingleLine(true);
+        query.setTextSize(16);
+        query.setTextColor(ink);
+        query.setHintTextColor(0xFF8995A5);
+        query.setHint("Find text, words or characters…");
+        query.setSelectAllOnFocus(false);
+        box.addView(query,new LinearLayout.LayoutParams(-1,dp(52)));
+
+        TextView count=label("Enter text to search in this file.",12,false);
+        count.setTextColor(0xFF9EADC0);
+        count.setPadding(0,dp(4),0,dp(8));
+        box.addView(count);
+
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        Button previous=smallButton("PREVIOUS");
+        Button next=smallButton("NEXT");
+        Button close=smallButton("CLOSE");
+        actions.addView(previous,new LinearLayout.LayoutParams(0,dp(42),1));
+        actions.addView(next,new LinearLayout.LayoutParams(0,dp(42),1));
+        actions.addView(close,new LinearLayout.LayoutParams(0,dp(42),1));
+        box.addView(actions);
+
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("FIND IN CURRENT FILE")
+            .setView(box)
+            .create();
+
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence text,int start,int before,int after) {}
+            public void onTextChanged(CharSequence text,int start,int before,int countNow) {
+                int total=updateSearchHighlights(text.toString());
+                count.setText(total==0
+                    ? (text.length()==0?"Enter text to search in this file.":"No matches found.")
+                    : total+" match"+(total==1?"":"es")+" in this file.");
+            }
+            public void afterTextChanged(android.text.Editable text) {}
+        });
+        previous.setOnClickListener(v->moveSearch(query.getText().toString(),false,count));
+        next.setOnClickListener(v->moveSearch(query.getText().toString(),true,count));
+        close.setOnClickListener(v->dialog.dismiss());
+        dialog.setOnDismissListener(d->clearSearchHighlights());
+        dialog.show();
+        if(dialog.getWindow()!=null) {
+            dialog.getWindow().setLayout(-1,-2);
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        query.requestFocus();
+    }
+
+    private int updateSearchHighlights(String value) {
+        android.text.Editable text=editor.getText();
+        SearchMatchSpan[] old=text.getSpans(0,text.length(),SearchMatchSpan.class);
+        for(SearchMatchSpan span:old)text.removeSpan(span);
+        if(value==null||value.isEmpty())return 0;
+        String haystack=text.toString().toLowerCase(Locale.US);
+        String needle=value.toLowerCase(Locale.US);
+        int count=0,at=0;
+        while((at=haystack.indexOf(needle,at))>=0&&count<4000) {
+            text.setSpan(new SearchMatchSpan(),at,at+needle.length(),
+                android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            count++;
+            at+=Math.max(1,needle.length());
+        }
+        return count;
+    }
+
+    private void moveSearch(String value,boolean forward,TextView status) {
+        if(value==null||value.isEmpty())return;
+        String haystack=editor.getText().toString().toLowerCase(Locale.US);
+        String needle=value.toLowerCase(Locale.US);
+        int selectionStart=Math.max(0,editor.getSelectionStart());
+        int found=forward
+            ? haystack.indexOf(needle,Math.min(haystack.length(),Math.max(selectionStart,editor.getSelectionEnd())))
+            : haystack.lastIndexOf(needle,Math.max(0,selectionStart-1));
+        if(found<0)found=forward?haystack.indexOf(needle):haystack.lastIndexOf(needle);
+        if(found<0) {
+            status.setText("No matches found.");
+            return;
+        }
+        editor.requestFocus();
+        editor.setSelection(found,found+needle.length());
+        editor.bringPointIntoView(found);
+        int occurrence=1,scan=0;
+        while((scan=haystack.indexOf(needle,scan))>=0&&scan<found) {
+            occurrence++;
+            scan+=Math.max(1,needle.length());
+        }
+        int total=updateSearchHighlights(value);
+        status.setText("Match "+occurrence+" of "+total+" • tap NEXT or PREVIOUS.");
+        editor.setSelection(found,found+needle.length());
+    }
+
+    private void clearSearchHighlights() {
+        if(editor==null)return;
+        android.text.Editable text=editor.getText();
+        SearchMatchSpan[] spans=text.getSpans(0,text.length(),SearchMatchSpan.class);
+        for(SearchMatchSpan span:spans)text.removeSpan(span);
+    }
+
+    private static final class SearchMatchSpan extends android.text.style.BackgroundColorSpan {
+        SearchMatchSpan() { super(0xFF66521A); }
+    }
+
+    private void showEditorFontSettings() {
+        int current=preferences().getInt(PREF_EDITOR_FONT_SIZE,12);
+        LinearLayout box=new LinearLayout(this);
+        box.setOrientation(1);
+        box.setPadding(dp(18),dp(8),dp(18),dp(8));
+        TextView value=label("Editor font: "+current+" sp",14,true);
+        value.setTextColor(0xFFB8D7FF);
+        box.addView(value);
+        SeekBar size=new SeekBar(this);
+        size.setMax(14); // 10sp through 24sp
+        size.setProgress(Math.max(0,Math.min(14,current-10)));
+        box.addView(size,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView sample=label("int playerSpeed = 37;  // OpenLara",current,false);
+        sample.setTypeface(Typeface.MONOSPACE);
+        sample.setTextColor(0xFF9CDCFE);
+        sample.setPadding(0,dp(8),0,dp(8));
+        box.addView(sample);
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar,int progress,boolean fromUser) {
+                int font=progress+10;
+                value.setText("Editor font: "+font+" sp");
+                sample.setTextSize(font);
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("EDITOR SETTINGS")
+            .setView(box)
+            .setNegativeButton("CANCEL",(d,w)->{})
+            .setPositiveButton("APPLY",(d,w)->{
+                int font=size.getProgress()+10;
+                preferences().edit().putInt(PREF_EDITOR_FONT_SIZE,font).apply();
+                editor.setTextSize(font);
+                toast("Editor font size saved.");
+            }).create();
+        dialog.show();
     }
 
     private void extractBundledSource() {
