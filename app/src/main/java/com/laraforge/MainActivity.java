@@ -26,7 +26,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43;
+    private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43, EXPORT_REQUEST = 44;
     private static final long MAX_EDITOR_BYTES = 8L * 1024L * 1024L;
     private static final String PREFS = "laraforge_preferences";
     private static final String PREF_DATA_URI = "remembered_data_uri";
@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
         toolScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tools=new LinearLayout(this); tools.setGravity(Gravity.CENTER_VERTICAL); tools.setPadding(4,2,4,2);
         addTool(tools,"FILES",v->openSourceExplorer());
+        addTool(tools,"EXPORT",v->exportSourceTree());
         addTool(tools,"＋",v->createFile());
         addTool(tools,"OPEN",v->pickSourceFile());
         addTool(tools,"SAVE",v->saveCurrent());
@@ -163,7 +164,16 @@ public class MainActivity extends Activity {
         ListView list=new ListView(this);
         list.setDividerHeight(dp(1));
         list.setBackgroundColor(panel);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels);
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels) {
+            @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
+                TextView row=(TextView)super.getView(position,convertView,parent);
+                row.setTextColor(ink);
+                row.setTextSize(14);
+                row.setPadding(dp(14),dp(10),dp(10),dp(10));
+                row.setBackgroundColor(panel);
+                return row;
+            }
+        };
         list.setAdapter(adapter);
         TextView empty=label("No source files in this folder.",13,false);
         empty.setGravity(Gravity.CENTER);
@@ -434,6 +444,10 @@ public class MainActivity extends Activity {
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         try {
+            if(requestCode==EXPORT_REQUEST) {
+                exportSourceTreeTo(uri);
+                return;
+            }
             if(requestCode==SOURCE_REQUEST) {
                 String name=displayName(uri);
                 if(!isSourceFile(name)){toast("Choose a C/C++ or shader source file.");return;}
@@ -606,10 +620,60 @@ public class MainActivity extends Activity {
         if(!f.exists())f.mkdirs();return f;
     }
     private void buildProject() {
-        saveCurrent();
-        new AlertDialog.Builder(this).setTitle("Native OpenLara build")
-            .setMessage("The editor now saves into an editable copy of OpenLara/src. The packaged game library is compiled from the pinned repository source during the Android NDK build. To include your edited C++ files in the game, those changes must be merged into the repository and rebuilt; on-device NDK compilation is not enabled yet.")
-            .setPositiveButton("OK",null).show();
+        if(dirty&&!saveCurrent())return;
+        new AlertDialog.Builder(this).setTitle("Apply native source changes")
+            .setMessage("Your C/C++ edits are saved in the project workspace. The currently installed game uses a precompiled libgame.so, so arbitrary C/C++ edits cannot run until that native library is rebuilt. Export the source tree ZIP, rebuild the Android APK with the NDK, then install the rebuilt APK to run those code changes.")
+            .setPositiveButton("Export source ZIP",(d,w)->exportSourceTree())
+            .setNegativeButton("Close",null).show();
+    }
+
+    private void exportSourceTree() {
+        if(dirty&&!saveCurrent())return;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE,"LaraForge-OpenLara-source.zip");
+        startActivityForResult(intent,EXPORT_REQUEST);
+    }
+
+    private void exportSourceTreeTo(Uri destination) {
+        try(OutputStream raw=getContentResolver().openOutputStream(destination);
+            java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new BufferedOutputStream(raw))) {
+            if(raw==null)throw new IOException("Cannot create destination ZIP");
+            zipSourceDirectory(zip,sourceRoot,sourceRoot);
+            zip.finish();
+            log("Source tree exported. Rebuild with Android NDK to apply native C/C++ changes to the game.");
+            toast("Source ZIP exported.");
+        } catch(Exception e) {
+            log("Source export failed: "+e.getMessage());
+            toast("Export failed: "+e.getMessage());
+        }
+    }
+
+    private void zipSourceDirectory(java.util.zip.ZipOutputStream zip,File root,File directory) throws IOException {
+        File[] children=directory.listFiles();
+        if(children==null)return;
+        Arrays.sort(children,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
+        for(File child:children) {
+            if(child.isDirectory()) {
+                zipSourceDirectory(zip,root,child);
+            } else if(isExportableSourceFile(child.getName())) {
+                String name=root.toURI().relativize(child.toURI()).getPath();
+                zip.putNextEntry(new ZipEntry(name));
+                try(InputStream in=new FileInputStream(child)) {
+                    byte[] buffer=new byte[16384];
+                    int count;
+                    while((count=in.read(buffer))!=-1)zip.write(buffer,0,count);
+                }
+                zip.closeEntry();
+            }
+        }
+    }
+
+    private boolean isExportableSourceFile(String name) {
+        String lower=name.toLowerCase(Locale.US);
+        return isSourceFile(name)||lower.equals("cmakelists.txt")||lower.endsWith(".json")
+            ||lower.endsWith(".xml")||lower.endsWith(".txt")||lower.endsWith(".gradle");
     }
     private void runGame() {
         if(dirty&&!saveCurrent())return;
