@@ -1,0 +1,3 @@
+[submodule "OpenLara"]
+	path = OpenLara
+	url = https://github.com/XProger/OpenLara.git
