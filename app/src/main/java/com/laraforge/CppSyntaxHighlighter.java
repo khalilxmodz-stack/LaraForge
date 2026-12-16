@@ -39,6 +39,13 @@ public final class CppSyntaxHighlighter implements TextWatcher {
         if (!enabled) return;
         enabled = false;
         try {
+            // Large native source files remain editable without forcing a full
+            // regex pass on every keystroke, which can freeze low-memory phones.
+            if (editable.length() > 512 * 1024) {
+                ForegroundColorSpan[] stale = editable.getSpans(0, editable.length(), ForegroundColorSpan.class);
+                for (ForegroundColorSpan span : stale) editable.removeSpan(span);
+                return;
+            }
             ForegroundColorSpan[] old = editable.getSpans(0, editable.length(), ForegroundColorSpan.class);
             for (ForegroundColorSpan span : old) editable.removeSpan(span);
             Matcher matcher = TOKENS.matcher(editable);
