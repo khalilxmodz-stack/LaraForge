@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -62,6 +63,16 @@ public final class GameActivity extends Activity {
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         );
 
+        File customLibrary=findInstalledNativeLibrary();
+        try {
+            Wrapper.loadNativeLibrary(customLibrary==null?null:customLibrary.getAbsolutePath());
+        } catch(UnsatisfiedLinkError error) {
+            new AlertDialog.Builder(this).setTitle("Native engine could not be loaded")
+                .setMessage("The downloaded native library could not be loaded. LaraForge will try the APK's original engine.\\n\\n"+error.getMessage())
+                .setPositiveButton("Continue",(d,w)->startOriginalEngine())
+                .setNegativeButton("Exit",(d,w)->finish()).show();
+            return;
+        }
         renderer=new Wrapper(content.getAbsolutePath(),getCacheDir().getAbsolutePath());
         surface=new GLSurfaceView(this);
         surface.setEGLContextClientVersion(3);
@@ -98,6 +109,26 @@ public final class GameActivity extends Activity {
         levels.setOnClickListener(v->showLevelPicker());
         editor.setOnClickListener(v->returnToEditor());
         setContentView(root);
+    }
+
+    private File findInstalledNativeLibrary() {
+        File root=new File(getFilesDir(),"NativeBuild");
+        for(String abi:Build.SUPPORTED_ABIS) {
+            File candidate=new File(new File(root,abi),"libgame_custom.so");
+            if(candidate.isFile()&&candidate.length()>1024)return candidate;
+        }
+        return null;
+    }
+
+    private void startOriginalEngine() {
+        try {
+            Wrapper.loadNativeLibrary(null);
+            renderer=new Wrapper(content.getAbsolutePath(),getCacheDir().getAbsolutePath());
+            setupGameSurface();
+        } catch(Throwable error) {
+            Toast.makeText(this,"OpenLara could not load: "+error.getMessage(),Toast.LENGTH_LONG).show();
+            finish();
+        }
     }
 
     private Button overlayButton(String title) {
