@@ -2,12 +2,14 @@ package com.laraforge;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.content.SharedPreferences;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -26,9 +28,12 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
     private static final int DATA_REQUEST = 41, SOURCE_REQUEST = 42, ZIP_REQUEST = 43;
     private static final long MAX_EDITOR_BYTES = 8L * 1024L * 1024L;
+    private static final String PREFS = "laraforge_preferences";
+    private static final String PREF_DATA_URI = "remembered_data_uri";
+    private static final String PREF_DATA_KIND = "remembered_data_kind";
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
-    private File sourceRoot, selectedFile;
-    private LinearLayout fileList, tabStrip;
+    private File sourceRoot, selectedFile, currentDirectory;
+    private LinearLayout tabStrip;
     private EditText editor;
     private TextView fileTitle, console;
     private final ArrayList<File> openFiles=new ArrayList<>();
@@ -37,12 +42,10 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         sourceRoot=new File(getFilesDir(),"OpenLaraSource");
+        currentDirectory=sourceRoot;
         buildUi();
         extractBundledSource();
-        refreshFiles();
-        File first=new File(sourceRoot,"game.h");
-        if(first.exists()) openFile(first);
-        log("OpenLara source tree ready • edit and save files locally.");
+        log("OpenLara source tree ready • tap FILES to browse and edit source.");
     }
 
     private void buildUi() {
@@ -52,21 +55,19 @@ public class MainActivity extends Activity {
         Button build=smallButton("BUILD"), run=smallButton("RUN");
         top.addView(build); top.addView(run); root.addView(top);
 
+        HorizontalScrollView toolScroll=new HorizontalScrollView(this);
+        toolScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tools=new LinearLayout(this); tools.setGravity(Gravity.CENTER_VERTICAL); tools.setPadding(4,2,4,2);
+        addTool(tools,"FILES",v->openSourceExplorer());
         addTool(tools,"＋",v->createFile());
         addTool(tools,"OPEN",v->pickSourceFile());
-        addTool(tools,"Save",v->saveCurrent());
-        addTool(tools,"Rename",v->renameCurrent());
-        addTool(tools,"Del",v->deleteCurrent());
+        addTool(tools,"SAVE",v->saveCurrent());
+        addTool(tools,"RENAME",v->renameCurrent());
+        addTool(tools,"DEL",v->deleteCurrent());
         addTool(tools,"DATA",v->pickGameData());
-        addTool(tools,"↻",v->{refreshFiles();refreshTabs();});
-        root.addView(tools);
-
-        LinearLayout body=new LinearLayout(this); root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout side=new LinearLayout(this); side.setOrientation(1); side.setPadding(6,6,3,6); side.setBackgroundColor(panel);
-        TextView heading=label("OPENLARA / SRC",10,true); side.addView(heading);
-        ScrollView scroll=new ScrollView(this); fileList=new LinearLayout(this); fileList.setOrientation(1); scroll.addView(fileList);
-        side.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); body.addView(side,new LinearLayout.LayoutParams(dp(142),-1));
+        addTool(tools,"↻",v->refreshTabs());
+        toolScroll.addView(tools);
+        root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(42)));
 
         LinearLayout editPane=new LinearLayout(this); editPane.setOrientation(1); editPane.setPadding(5,5,5,5);
         fileTitle=label("No file open",11,true); editPane.addView(fileTitle);
@@ -78,7 +79,7 @@ public class MainActivity extends Activity {
         editor.setBackgroundColor(Color.rgb(18,20,25));
         editor.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         editPane.addView(editor,new LinearLayout.LayoutParams(-1,0,1));
-        body.addView(editPane,new LinearLayout.LayoutParams(0,-1,1));
+        root.addView(editPane,new LinearLayout.LayoutParams(-1,0,1));
         CppSyntaxHighlighter.attach(editor);
         editor.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
@@ -127,22 +128,105 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void refreshFiles(){if(fileList==null)return;fileList.removeAllViews();addFiles(sourceRoot,0);}
-    private void addFiles(File dir,int depth) {
-        File[] entries=dir.listFiles(); if(entries==null)return;
-        Arrays.sort(entries,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
-        for(File f:entries) {
-            if(f.isDirectory()) {
-                TextView folder=label("▸ "+f.getName(),10,true);
-                folder.setPadding(dp(2+depth*5),dp(5),2,dp(3)); fileList.addView(folder);
-                addFiles(f,depth+1);
-            } else {
-                TextView item=label((f.equals(selectedFile)?"● ":"")+f.getName(),10,false);
-                item.setSingleLine(true); item.setPadding(dp(3+depth*5),dp(5),2,dp(5));
-                if(f.equals(selectedFile)) item.setTextColor(0xFF7CB7FF);
-                fileList.addView(item); item.setOnClickListener(v->openFile(f));
+    // The old recursive sidebar displayed every file at once and folder rows
+    // were not clickable. Keep the tree out of the editor and open it on demand.
+    private void refreshFiles() { /* The explorer list is rebuilt when opened. */ }
+
+    private void openSourceExplorer() {
+        if(dirty&&!saveCurrent())return;
+        final File[] current={currentDirectory!=null&&currentDirectory.isDirectory()?currentDirectory:sourceRoot};
+        final ArrayList<File> entries=new ArrayList<>();
+        final ArrayList<String> labels=new ArrayList<>();
+        Dialog dialog=new Dialog(this);
+        LinearLayout panelRoot=new LinearLayout(this);
+        panelRoot.setOrientation(1);
+        panelRoot.setPadding(dp(12),dp(12),dp(12),dp(8));
+        panelRoot.setBackgroundColor(bg);
+
+        TextView heading=label("OPENLARA SOURCE FILES",16,true);
+        panelRoot.addView(heading);
+        TextView location=label("",11,false);
+        location.setTextColor(0xFF9EADC0);
+        location.setPadding(0,dp(6),0,dp(8));
+        panelRoot.addView(location);
+
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        Button up=smallButton("UP");
+        Button newFile=smallButton("＋ NEW");
+        Button close=smallButton("CLOSE");
+        actions.addView(up,new LinearLayout.LayoutParams(0,dp(40),1));
+        actions.addView(newFile,new LinearLayout.LayoutParams(0,dp(40),1));
+        actions.addView(close,new LinearLayout.LayoutParams(0,dp(40),1));
+        panelRoot.addView(actions);
+
+        ListView list=new ListView(this);
+        list.setDividerHeight(dp(1));
+        list.setBackgroundColor(panel);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels);
+        list.setAdapter(adapter);
+        TextView empty=label("No source files in this folder.",13,false);
+        empty.setGravity(Gravity.CENTER);
+        list.setEmptyView(empty);
+        panelRoot.addView(empty,new LinearLayout.LayoutParams(-1,dp(90)));
+        panelRoot.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+
+        dialog.setContentView(panelRoot);
+        dialog.setTitle("Source Explorer");
+        dialog.setCancelable(true);
+        dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().setLayout(-1,-1);
+
+        Runnable refresh=new Runnable(){
+            @Override public void run() {
+                File root=sourceRoot.getAbsoluteFile();
+                File dir=current[0].getAbsoluteFile();
+                if(!dir.getPath().startsWith(root.getPath()))current[0]=root;
+                location.setText("OpenLara/src/"+relative(current[0]));
+                entries.clear();
+                labels.clear();
+                File[] children=current[0].listFiles();
+                if(children!=null) {
+                    Arrays.sort(children,Comparator.comparing(File::isFile)
+                        .thenComparing(File::getName,String.CASE_INSENSITIVE_ORDER));
+                    for(File child:children) {
+                        if(child.isDirectory()||isSourceFile(child.getName())
+                            ||child.getName().equalsIgnoreCase("CMakeLists.txt")) {
+                            entries.add(child);
+                            labels.add(child.isDirectory()?"▸  "+child.getName():"   "+child.getName());
+                        }
+                    }
+                }
+                adapter.notifyDataSetChanged();
+                up.setEnabled(!current[0].equals(root));
+                up.setAlpha(up.isEnabled()?1.0f:0.4f);
             }
-        }
+        };
+        up.setOnClickListener(v->{
+            File parent=current[0].getParentFile();
+            if(parent!=null&&parent.getAbsolutePath().startsWith(sourceRoot.getAbsolutePath()))
+                current[0]=parent;
+            refresh.run();
+        });
+        newFile.setOnClickListener(v->{
+            currentDirectory=current[0];
+            dialog.dismiss();
+            createFile();
+        });
+        close.setOnClickListener(v->dialog.dismiss());
+        list.setOnItemClickListener((parent,view,position,id)->{
+            File chosen=entries.get(position);
+            if(chosen.isDirectory()) {
+                current[0]=chosen;
+                currentDirectory=chosen;
+                refresh.run();
+            } else {
+                currentDirectory=chosen.getParentFile();
+                dialog.dismiss();
+                openFile(chosen);
+            }
+        });
+        refresh.run();
     }
 
     private void openFile(File f) {
@@ -169,6 +253,7 @@ public class MainActivity extends Activity {
             editor.setText(content);
             loadingFile=false;
             selectedFile=f;
+            currentDirectory=f.getParentFile();
             if(!openFiles.contains(f)) openFiles.add(f);
             dirty=false;
             updateTitle();
@@ -226,7 +311,7 @@ public class MainActivity extends Activity {
         return true;
     }
     private void createFile() {
-        File parent=selectedFile!=null?selectedFile.getParentFile():sourceRoot;
+        File parent=selectedFile!=null?selectedFile.getParentFile():(currentDirectory!=null?currentDirectory:sourceRoot);
         ask("New C/C++ file","new_file.cpp",name->{
             if(!safe(name))return;File f=new File(parent,name);
             if(f.exists()){toast("File already exists.");return;}
