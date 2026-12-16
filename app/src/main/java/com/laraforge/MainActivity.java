@@ -9,6 +9,9 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Build;
 import android.content.SharedPreferences;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -22,6 +25,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -33,21 +41,64 @@ public class MainActivity extends Activity {
     private static final String PREF_DATA_KIND = "remembered_data_kind";
     private static final String PREF_SOURCE_CHANGES = "modified_source_files";
     private static final String PREF_EDITOR_FONT_SIZE = "editor_font_size";
+    private static final String PREF_FORCE_ORIGINAL_ENGINE = "force_original_engine";
+    private static final String PREF_CUSTOM_SESSION_OPEN = "custom_engine_session_open";
+    private static final String TOMBSTONE_FILE = ".laraforge-deleted-files.txt";
+    private static final ExecutorService FILE_IO = Executors.newSingleThreadExecutor(r -> {
+        Thread thread=new Thread(r,"LaraForge-file-io");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final int bg=Color.rgb(22,24,29), panel=Color.rgb(30,33,40), accent=Color.rgb(70,145,235), ink=Color.rgb(225,229,235);
     private File sourceRoot, selectedFile, currentDirectory;
     private LinearLayout tabStrip;
     private EditText editor;
     private TextView fileTitle, console;
     private final ArrayList<File> openFiles=new ArrayList<>();
-    private boolean dirty=false, loadingFile=false;
+    private boolean dirty=false, loadingFile=false, sourceReady=false;
+    private final Handler mainHandler=new Handler(Looper.getMainLooper());
+    private final Set<String> deletedAssetPaths=Collections.synchronizedSet(new HashSet<>());
+    private Runnable pendingAutosave;
+    private long editRevision=0, openRequestGeneration=0;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         sourceRoot=new File(getFilesDir(),"OpenLaraSource");
         currentDirectory=sourceRoot;
         buildUi();
+        log("Preparing OpenLara source workspace…");
         extractBundledSource();
-        log("OpenLara source tree ready • tap FILES to browse and edit source.");
+    }
+
+    @Override protected void onPause() {
+        // Flush the current editor buffer before Android backgrounds or pauses the activity.
+        if(dirty)saveCurrentSilently();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if(dirty)saveCurrentSilently();
+        if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        if(!dirty) {
+            super.onBackPressed();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Unsaved source changes")
+            .setMessage("Save your edits before leaving LaraForge?")
+            .setPositiveButton("SAVE AND EXIT",(dialog,which)->{
+                if(saveCurrent())finish();
+            })
+            .setNeutralButton("DISCARD",(dialog,which)->{
+                dirty=false;
+                if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+                finish();
+            })
+            .setNegativeButton("CANCEL",null)
+            .show();
     }
 
     private void buildUi() {
@@ -71,6 +122,7 @@ public class MainActivity extends Activity {
         addTool(tools,"DEL",v->deleteCurrent());
         addTool(tools,"DATA",v->pickGameData());
         addTool(tools,"TOOLCHAIN",v->showToolchainDialog());
+        addTool(tools,"ORIGINAL",v->restoreOriginalEngine());
         addTool(tools,"↻",v->refreshTabs());
         toolScroll.addView(tools);
         root.addView(toolScroll,new LinearLayout.LayoutParams(-1,dp(42)));
@@ -97,7 +149,13 @@ public class MainActivity extends Activity {
         CppSyntaxHighlighter.attach(editor);
         editor.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){if(!loadingFile)dirty=true;}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                if(!loadingFile) {
+                    dirty=true;
+                    editRevision++;
+                    scheduleAutosave();
+                }
+            }
             public void afterTextChanged(android.text.Editable e){}
         });
 
@@ -107,6 +165,45 @@ public class MainActivity extends Activity {
         console.setBackgroundColor(Color.rgb(15,17,21)); root.addView(console);
         build.setOnClickListener(v->buildProject());
         run.setOnClickListener(v->runGame());
+    }
+
+    private void scheduleAutosave() {
+        if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+        final long revision=editRevision;
+        pendingAutosave=()->{
+            if(!dirty||selectedFile==null)return;
+            final File target=selectedFile;
+            final String snapshot=editor.getText().toString();
+            FILE_IO.execute(()->{
+                try {
+                    atomicWrite(target,snapshot.getBytes(StandardCharsets.UTF_8));
+                    runOnUiThread(()->{
+                        if(revision==editRevision&&target.equals(selectedFile)) {
+                            dirty=false;
+                            markSourceChanged(target);
+                            log("Autosaved "+relative(target));
+                        }
+                    });
+                } catch(Exception e) {
+                    runOnUiThread(()->log("Autosave failed: "+e.getMessage()));
+                }
+            });
+        };
+        mainHandler.postDelayed(pendingAutosave,700L);
+    }
+
+    private boolean saveCurrentSilently() {
+        if(selectedFile==null||editor==null)return !dirty;
+        if(pendingAutosave!=null)mainHandler.removeCallbacks(pendingAutosave);
+        try {
+            atomicWrite(selectedFile,editor.getText().toString().getBytes(StandardCharsets.UTF_8));
+            dirty=false;
+            markSourceChanged(selectedFile);
+            return true;
+        } catch(Exception e) {
+            log("Emergency save failed: "+e.getMessage());
+            return false;
+        }
     }
 
     private void addTool(LinearLayout row,String title,View.OnClickListener click) {
