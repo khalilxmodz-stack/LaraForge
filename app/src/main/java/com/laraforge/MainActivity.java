@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.Settings;
 import android.text.InputType;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -64,14 +65,14 @@ public class MainActivity extends Activity {
         File readme=new File(workspace,"README.txt");
         if(!readme.exists()) write(readme,"LaraForge shared C++ workspace.\nBuild with: bash build.sh\n");
         File script=new File(workspace,"build.sh");
-        if(!script.exists()) write(script,"#!/data/data/com.termux/files/usr/bin/bash\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\nmkdir -p build\nshopt -s nullglob\nsources=( *.cpp )\nif (( ${#sources[@]} == 0 )); then echo 'No .cpp source files found in project root.'; exit 2; fi\necho \"Compiling ${#sources[@]} C++ source file(s)...\"\nclang++ -std=c++17 -O2 -Wall -Wextra \"${sources[@]}\" -o build/LaraForgeApp\necho 'BUILD SUCCEEDED: build/LaraForgeApp'\n");
+        if(!script.exists()) write(script,"#!/data/data/com.termux/files/usr/bin/bash\nset -euo pipefail\ncommand -v clang++ >/dev/null 2>&1 || { echo 'Clang is missing. Tap CLANG in LaraForge or run: pkg install clang'; exit 127; }\ncd \"$(dirname \"$0\")\"\nmkdir -p build\nshopt -s nullglob\nsources=( *.cpp )\nif (( ${#sources[@]} == 0 )); then echo 'No .cpp source files found in project root.'; exit 2; fi\necho \"Compiling ${#sources[@]} C++ source file(s)...\"\nclang++ -std=c++17 -O2 -Wall -Wextra \"${sources[@]}\" -o build/LaraForgeApp\necho 'BUILD SUCCEEDED: build/LaraForgeApp'\n");
     }
 
     private void buildUi() {
         LinearLayout root=new LinearLayout(this); root.setOrientation(1); root.setBackgroundColor(bg); setContentView(root);
         LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(12,8,12,8); top.setBackgroundColor(panel);
         TextView brand=label("LaraForge",21,true); top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        Button build=button("BUILD"), run=button("RUN"); top.addView(build); top.addView(run); root.addView(top);
+        Button setup=button("CLANG"), build=button("BUILD"), run=button("RUN"); top.addView(setup); top.addView(build); top.addView(run); root.addView(top);
         LinearLayout bar=new LinearLayout(this); bar.setPadding(4,4,4,4);
         for(String name:new String[]{"New","Save","Rename","Delete"}) {
             Button b=button(name); bar.addView(b,new LinearLayout.LayoutParams(0,44,1));
@@ -97,7 +98,7 @@ public class MainActivity extends Activity {
         });
         TextView outHead=label("BUILD / OUTPUT",11,true); outHead.setPadding(10,6,10,2); root.addView(outHead);
         console=label("Waiting for workspace permission…",11,false); console.setTypeface(Typeface.MONOSPACE); console.setPadding(10,8,10,10); console.setBackgroundColor(Color.rgb(15,17,21)); root.addView(console);
-        build.setOnClickListener(v->buildProject()); run.setOnClickListener(v->runProject());
+        setup.setOnClickListener(v->installClang()); build.setOnClickListener(v->buildProject()); run.setOnClickListener(v->runProject());
     }
 
     private void refreshFiles(){if(fileList==null)return;fileList.removeAllViews();addFiles(workspace,"");}
@@ -126,6 +127,8 @@ public class MainActivity extends Activity {
         .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{File old=selectedFile;selectedFile=null;dirty=false;if(old.delete()){editor.setText("");fileTitle.setText("No file open");refreshFiles();log("Deleted "+old.getName());}else{selectedFile=old;toast("Delete failed.");}}).show();
     }
 
+    private void installClang(){launchTermux("pkg update -y && pkg install -y clang","Install on-device Clang");}
+
     private void buildProject(){saveCurrent();launchTermux("cd '"+PROJECT_PATH+"' && bash build.sh","Build LaraForge C++ project");}
     private void runProject(){launchTermux("cd '"+PROJECT_PATH+"' && ./build/LaraForgeApp","Run LaraForge C++ program");}
 
@@ -137,6 +140,13 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Termux is required")
                 .setMessage("LaraForge uses Termux's on-device Clang toolchain. Install Termux, open it once, run: termux-setup-storage, then install Clang with: pkg install clang. In Termux, enable allow-external-apps=true in ~/.termux/termux.properties. Also grant LaraForge the 'Run commands in Termux environment' permission in Android app settings.")
                 .setPositiveButton("Get Termux",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/"))))
+                .setNegativeButton("Cancel",null).show();
+            return;
+        }
+        if(checkSelfPermission("com.termux.permission.RUN_COMMAND")!=PackageManager.PERMISSION_GRANTED) {
+            new AlertDialog.Builder(this).setTitle("Allow Termux commands")
+                .setMessage("Open LaraForge app permissions and grant 'Run commands in Termux environment', then return here.")
+                .setPositiveButton("Open app settings",(d,w)->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))))
                 .setNegativeButton("Cancel",null).show();
             return;
         }
