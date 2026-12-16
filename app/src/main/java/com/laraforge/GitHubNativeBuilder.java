@@ -49,6 +49,7 @@ final class GitHubNativeBuilder {
         JSONObject user=api("GET","https://api.github.com/user",token,null);
         if(user.optString("login","").isEmpty())throw new IOException("GitHub authentication failed.");
         api("GET",API+"/contents/.github/workflows/android.yml?ref=main",token,null);
+        api("GET",API+"/actions/runs?per_page=1",token,null);
     }
 
     private static File makeZip(Context c,File root,Set<String> changes) throws Exception {
@@ -92,7 +93,8 @@ final class GitHubNativeBuilder {
     private static String safe(String value) {
         if(value==null)return null;
         String p=value.replace('\\','/').trim();
-        if(p.isEmpty()||p.startsWith("/")||p.contains("../")||p.equals(".."))return null;
+        if(p.isEmpty()||p.startsWith("/"))return null;
+        for(String part:p.split("/"))if(part.isEmpty()||part.equals(".")||part.equals(".."))return null;
         if(p.startsWith("Imported/")||p.startsWith(".legacy-source-backup/"))return null;
         return p;
     }
