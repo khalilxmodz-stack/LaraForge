@@ -350,18 +350,84 @@ public class MainActivity extends Activity {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(intent,SOURCE_REQUEST);
     }
+    private SharedPreferences preferences() {
+        return getSharedPreferences(PREFS,MODE_PRIVATE);
+    }
+
     private void pickGameData() {
-        new AlertDialog.Builder(this).setTitle("Import Tomb Raider levels")
-            .setMessage("Choose an extracted folder (DATA or Tomb-Raider-1), or select the repository ZIP. LaraForge imports PC .PHD levels and creates OpenLara level filenames.")
-            .setPositiveButton("Choose folder",(d,w)->{
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                startActivityForResult(i,DATA_REQUEST);
-            }).setNeutralButton("Choose ZIP",(d,w)->{
-                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivityForResult(i,ZIP_REQUEST);
-            }).setNegativeButton("Cancel",null).show();
+        boolean saved=preferences().contains(PREF_DATA_URI);
+        String[] options=saved
+            ? new String[]{"Choose folder","Choose ZIP","Re-import remembered location","Forget remembered location"}
+            : new String[]{"Choose folder","Choose ZIP"};
+        new AlertDialog.Builder(this).setTitle("Game data • saved location")
+            .setItems(options,(dialog,which)->{
+                if(which==0) {
+                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(i,DATA_REQUEST);
+                } else if(which==1) {
+                    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(i,ZIP_REQUEST);
+                } else if(which==2) {
+                    reimportRememberedData();
+                } else {
+                    preferences().edit().remove(PREF_DATA_URI).remove(PREF_DATA_KIND).apply();
+                    toast("Saved import location forgotten. Existing game files were kept.");
+                }
+            }).show();
+    }
+
+    private void rememberDataSource(Uri uri,String kind) {
+        boolean retained=false;
+        try {
+            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            retained=true;
+        } catch(Exception ignored) {}
+        if(retained) {
+            preferences().edit().putString(PREF_DATA_URI,uri.toString())
+                .putString(PREF_DATA_KIND,kind).apply();
+            log("Import source remembered. You will not need to choose it again.");
+        } else {
+            log("Game data copied. This file provider does not support a persistent source bookmark.");
+        }
+    }
+
+    private void reimportRememberedData() {
+        String saved=preferences().getString(PREF_DATA_URI,null);
+        String kind=preferences().getString(PREF_DATA_KIND,"tree");
+        if(saved==null||saved.isEmpty()) {
+            toast("No saved import location. Choose a folder or ZIP once.");
+            return;
+        }
+        try {
+            importDataSource(Uri.parse(saved),kind);
+        } catch(Exception e) {
+            log("Saved source is unavailable: "+e.getMessage());
+            toast("Saved location could not be opened. Choose it again.");
+        }
+    }
+
+    private void importDataSource(Uri uri,String kind) throws Exception {
+        File destination=gameDataDir();
+        File dataDir=new File(destination,"DATA");
+        if(!dataDir.exists()&&!dataDir.mkdirs())throw new IOException("Cannot create the game DATA folder");
+        int count;
+        if("tree".equals(kind)) {
+            String rootId=DocumentsContract.getTreeDocumentId(uri);
+            count=copyPHDTree(uri,rootId,dataDir,documentDisplayName(uri,rootId));
+        } else {
+            try(InputStream in=getContentResolver().openInputStream(uri)) {
+                if(in==null)throw new IOException("Cannot read remembered ZIP source");
+                count=importPHDZip(in,dataDir);
+            }
+        }
+        boolean found=ensureRunnableTR1Data(destination);
+        log("Imported "+count+" Tomb Raider level file(s). "+(found?"Saved and ready to RUN.":"No usable .PHD level was found."));
+        toast(found?"Levels imported and saved.":"No .PHD levels found in selection.");
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
@@ -380,21 +446,13 @@ public class MainActivity extends Activity {
                 openFile(target);log("Opened imported source: "+relative(target));
                 return;
             }
-            File destination=gameDataDir();File dataDir=new File(destination,"DATA");dataDir.mkdirs();
-            int count=0;
             if(requestCode==DATA_REQUEST) {
-                try {getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
-                String rootId=DocumentsContract.getTreeDocumentId(uri);
-                count=copyPHDTree(uri,rootId,dataDir,documentDisplayName(uri,rootId));
+                rememberDataSource(uri,"tree");
+                importDataSource(uri,"tree");
             } else if(requestCode==ZIP_REQUEST) {
-                try(InputStream in=getContentResolver().openInputStream(uri)) {
-                    if(in==null)throw new IOException("Cannot read selected ZIP");
-                    count=importPHDZip(in,dataDir);
-                }
+                rememberDataSource(uri,"zip");
+                importDataSource(uri,"zip");
             } else return;
-            boolean found=ensureRunnableTR1Data(destination);
-            log("Imported "+count+" Tomb Raider PC level file(s). "+(found?"Ready to RUN.":"No usable .PHD level was found."));
-            toast(found?"TR1 levels imported.":"No .PHD levels found in selection.");
         } catch(Exception e){log("Import failed: "+e.getMessage());toast("Import failed: "+e.getMessage());}
     }
     private String documentDisplayName(Uri tree,String documentId) {
