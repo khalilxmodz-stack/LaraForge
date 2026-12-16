@@ -62,7 +62,7 @@ final class GitHubNativeBuilder {
                 File source=new File(root,rel);
                 if(!source.isFile())continue;
                 total+=source.length();
-                if(total>45L*1024L*1024L)throw new IOException("Modified source exceeds 45 MB.");
+                if(total>20L*1024L*1024L)throw new IOException("Modified source exceeds the 20 MB upload limit.");
                 zip.putNextEntry(new ZipEntry(rel));
                 try(InputStream in=new FileInputStream(source)) {
                     byte[] b=new byte[16384];int n;
@@ -106,7 +106,7 @@ final class GitHubNativeBuilder {
         } catch(IOException e) {
             if(e.getMessage()==null||!e.getMessage().contains("GitHub API 404"))throw e;
         }
-        byte[] data=read(zip,48L*1024L*1024L);
+        byte[] data=read(zip,25L*1024L*1024L);
         JSONObject body=new JSONObject()
             .put("message","Apply LaraForge editor changes for native NDK build")
             .put("content",Base64.encodeToString(data,Base64.NO_WRAP))
